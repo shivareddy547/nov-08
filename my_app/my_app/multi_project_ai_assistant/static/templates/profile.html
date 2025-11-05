@@ -1,0 +1,301 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Profile - Multi-Project AI Assistant</title>
+    <link rel="stylesheet" href="/static/public/app.css">
+    <style>
+        .profile-container {
+            max-width: 800px;
+            margin: 0 auto;
+            padding: 20px;
+        }
+        .profile-section {
+            background: white;
+            border-radius: 8px;
+            padding: 20px;
+            margin: 20px 0;
+            box-shadow: 0 2px 10px rgba(0,0,0,0.1);
+        }
+        .api-key-form {
+            display: flex;
+            gap: 10px;
+            margin: 15px 0;
+        }
+        .api-key-form input {
+            flex: 1;
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+        }
+        .btn {
+            padding: 10px 20px;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            text-decoration: none;
+            display: inline-block;
+        }
+        .btn-primary { background: #007bff; color: white; }
+        .btn-success { background: #28a745; color: white; }
+        .api-key-list {
+            margin-top: 15px;
+        }
+        .api-key-item {
+            padding: 10px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            margin: 5px 0;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .conversation-item {
+            padding: 15px;
+            border: 1px solid #ddd;
+            border-radius: 4px;
+            margin: 10px 0;
+        }
+        .status-message {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+        }
+        .success { background: #d4edda; color: #155724; }
+        .error { background: #f8d7da; color: #721c24; }
+    </style>
+</head>
+<body>
+<div class="header">
+    <h1>Multi-Project AI Assistant 🤖</h1>
+    <div class="subtitle">User Profile</div>
+    <div style="margin-top: 10px;">
+        <a href="/" class="btn btn-primary">Back to Chat</a>
+        <a href="/projects" class="btn btn-primary">My Projects</a>
+        <button onclick="logout()" class="btn btn-danger" style="margin-left: 10px;">Logout</button>
+    </div>
+</div>
+
+<div class="profile-container">
+    <!-- User Information -->
+    <div class="profile-section">
+        <h3>User Information</h3>
+        <div id="user-info">
+            <p><strong>Username:</strong> <span id="user-username">Loading...</span></p>
+            <p><strong>Email:</strong> <span id="user-email">Loading...</span></p>
+            <p><strong>Member since:</strong> <span id="user-created">Loading...</span></p>
+        </div>
+    </div>
+
+    <!-- API Keys Management -->
+    <div class="profile-section">
+        <h3>API Keys Management</h3>
+        <p>Add your API keys to use different AI providers:</p>
+
+        <div class="api-key-form">
+            <select id="api-provider">
+                <option value="openai">OpenAI</option>
+                <option value="openrouter">OpenRouter</option>
+                <option value="anthropic">Anthropic</option>
+            </select>
+            <input type="password" id="api-key" placeholder="Enter API key">
+            <button class="btn btn-success" onclick="saveApiKey()">Save API Key</button>
+        </div>
+
+        <div id="api-key-status"></div>
+
+        <div class="api-key-list">
+            <h4>Your API Keys</h4>
+            <div id="api-keys-list">Loading...</div>
+        </div>
+    </div>
+
+    <!-- Conversation History -->
+    <div class="profile-section">
+        <h3>Conversation History</h3>
+        <div id="conversations-list">
+            Loading conversations...
+        </div>
+    </div>
+</div>
+
+<script>
+    function loadUserProfile() {
+        const token = localStorage.getItem('token');
+        if (!token) {
+            window.location.href = '/auth';
+            return;
+        }
+
+        // Load user info
+        fetch('/api/get_user_profile', {
+            headers: {
+                'Authorization': `Bearer ${token}`
+            }
+        })
+            .then(response => response.json())
+            .then(data => {
+                if (data.user) {
+                    document.getElementById('user-username').textContent = data.user.username;
+                    document.getElementById('user-email').textContent = data.user.email;
+                    document.getElementById('user-created').textContent = new Date(data.user.created_at).toLocaleDateString();
+                }
+            })
+            .catch(error => {
+                console.error('Error loading user profile:', error);
+            });
+
+        // Load API keys
+        loadApiKeys();
+
+        // Load conversations
+        loadConversations();
+    }
+
+    function loadApiKeys() {
+        const token = localStorage.getItem('token');
+        fetch('/api/get_user_api_keys', {
+            headers: {
+                'Authorization': `Bearer ${token}`
+            }
+        })
+            .then(response => response.json())
+            .then(data => {
+                const keysList = document.getElementById('api-keys-list');
+                if (data.keys && data.keys.length > 0) {
+                    keysList.innerHTML = data.keys.map(key => `
+                        <div class="api-key-item">
+                            <div>
+                                <strong>${key.provider.toUpperCase()}</strong>
+                                <div style="font-size: 12px; color: #666;">
+                                    Added: ${new Date(key.created_at).toLocaleDateString()}
+                                </div>
+                            </div>
+                            <div>
+                                <button class="btn btn-danger" onclick="deleteApiKey('${key.provider}')">Delete</button>
+                            </div>
+                        </div>
+                    `).join('');
+                } else {
+                    keysList.innerHTML = '<p>No API keys saved yet.</p>';
+                }
+            })
+            .catch(error => {
+                console.error('Error loading API keys:', error);
+            });
+    }
+
+    function loadConversations() {
+        const token = localStorage.getItem('token');
+        fetch('/api/get_all_conversations', {
+            headers: {
+                'Authorization': `Bearer ${token}`
+            }
+        })
+            .then(response => response.json())
+            .then(data => {
+                const conversationsList = document.getElementById('conversations-list');
+                if (data.conversations && data.conversations.length > 0) {
+                    conversationsList.innerHTML = data.conversations.map(conv => `
+                        <div class="conversation-item">
+                            <div style="display: flex; justify-content: between; margin-bottom: 10px;">
+                                <strong>${new Date(conv.created_at).toLocaleString()}</strong>
+                                <span style="background: #007bff; color: white; padding: 2px 8px; border-radius: 12px; font-size: 12px;">
+                                    ${conv.provider} - ${conv.model_used}
+                                </span>
+                            </div>
+                            <div><strong>Query:</strong> ${conv.query}</div>
+                            ${conv.yaml_response ? `<div style="margin-top: 5px;"><strong>Response:</strong> ${conv.yaml_response.substring(0, 200)}...</div>` : ''}
+                        </div>
+                    `).join('');
+                } else {
+                    conversationsList.innerHTML = '<p>No conversations yet.</p>';
+                }
+            })
+            .catch(error => {
+                console.error('Error loading conversations:', error);
+            });
+    }
+
+    function saveApiKey() {
+        const provider = document.getElementById('api-provider').value;
+        const apiKey = document.getElementById('api-key').value;
+        const statusDiv = document.getElementById('api-key-status');
+
+        if (!apiKey) {
+            showStatus(statusDiv, 'Please enter an API key', 'error');
+            return;
+        }
+
+        const token = localStorage.getItem('token');
+        fetch('/api/save_api_key', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ provider, api_key: apiKey })
+        })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    showStatus(statusDiv, 'API key saved successfully!', 'success');
+                    document.getElementById('api-key').value = '';
+                    loadApiKeys();
+                } else {
+                    showStatus(statusDiv, data.error || 'Failed to save API key', 'error');
+                }
+            })
+            .catch(error => {
+                showStatus(statusDiv, 'Error: ' + error, 'error');
+            });
+    }
+
+    function deleteApiKey(provider) {
+        if (!confirm(`Are you sure you want to delete the ${provider} API key?`)) {
+            return;
+        }
+
+        const token = localStorage.getItem('token');
+        fetch('/api/delete_api_key', {
+            method: 'POST',
+            headers: {
+                'Content-Type': 'application/json',
+                'Authorization': `Bearer ${token}`
+            },
+            body: JSON.stringify({ provider })
+        })
+            .then(response => response.json())
+            .then(data => {
+                if (data.success) {
+                    loadApiKeys();
+                } else {
+                    alert('Error deleting API key: ' + data.error);
+                }
+            })
+            .catch(error => {
+                alert('Error: ' + error);
+            });
+    }
+
+    function showStatus(element, message, type) {
+        element.innerHTML = `<div class="status-message ${type}">${message}</div>`;
+        setTimeout(() => {
+            element.innerHTML = '';
+        }, 5000);
+    }
+
+    function logout() {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        window.location.href = '/auth';
+    }
+
+    // Add missing API endpoint
+    document.addEventListener('DOMContentLoaded', function() {
+        loadUserProfile();
+    });
+</script>
+</body>
+</html>
