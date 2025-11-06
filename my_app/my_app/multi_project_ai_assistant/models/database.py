@@ -361,6 +361,45 @@ class PostgresDB:
             return []
 
     # Conversation Methods
+    def get_conversation_by_id(self, conversation_id, user_id):
+        """Get a specific conversation by ID for a user"""
+        try:
+            query = """
+            SELECT * FROM conversations
+            WHERE id = %s AND user_id = %s
+            """
+            result = self.execute_query(query, (conversation_id, user_id), fetch=True)
+            return result[0] if result else None
+        except Exception as e:
+            print(f"Error getting conversation by ID: {e}")
+            return None
+
+    def get_conversation_messages(self, conversation_id):
+        """Get all messages for a conversation (if stored separately)"""
+        try:
+            # If you have a separate messages table, query it
+            query = """
+            SELECT role, content, created_at
+            FROM conversation_messages
+            WHERE conversation_id = %s
+            ORDER BY created_at ASC
+            """
+            result = self.execute_query(query, (conversation_id,), fetch=True)
+
+            if result:
+                messages = []
+                for row in result:
+                    messages.append({
+                        'role': row['role'],
+                        'content': row['content'],
+                        'timestamp': row['created_at'].isoformat() if row['created_at'] else None
+                    })
+                return messages
+            return None
+        except Exception as e:
+            print(f"Error getting conversation messages: {e}")
+            return None
+
     def store_conversation(self, user_id: int, session_id: str, query: str, yaml_response: str,
                          model_used: str, provider: str = 'ollama') -> int:
         """Store a conversation in the database"""

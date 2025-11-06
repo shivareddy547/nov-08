@@ -99,6 +99,8 @@ class MultiProjectAIChatbotWebUI:
 
             # Check if git is available and repo exists
             git_dir = os.path.join(project_path, '.git')
+            print(3333333333333333)
+            print(git_dir)
             if not os.path.exists(git_dir):
                 results['output'].append('❌ Not a git repository')
                 print("❌ Not a git repository")
@@ -275,7 +277,7 @@ class MultiProjectAIChatbotWebUI:
             print(f"Error getting current project: {e}")
             return None
     def _git_commit_changes(self, project_path, commit_message, user_id):
-        """Initialize git repo and commit changes"""
+        """Initialize git repo and commit changes - SIMPLIFIED VERSION"""
         try:
             import subprocess
             import os
@@ -315,7 +317,7 @@ class MultiProjectAIChatbotWebUI:
                     results['output'].append(f'❌ Failed to initialize git: {result.stderr}')
                     return results
 
-            # Add all files
+            # === SIMPLIFIED: Always do git add . ===
             result = subprocess.run(
                 ['git', 'add', '.'],
                 cwd=project_path,
@@ -329,7 +331,7 @@ class MultiProjectAIChatbotWebUI:
                 results['output'].append(f'❌ Failed to add files: {result.stderr}')
                 return results
 
-            # Commit changes
+            # === SIMPLIFIED: Always commit with the provided message ===
             result = subprocess.run(
                 ['git', 'commit', '-m', commit_message],
                 cwd=project_path,
@@ -368,6 +370,8 @@ class MultiProjectAIChatbotWebUI:
 
             # Check if git is available and repo exists
             git_dir = os.path.join(project_path, '.git')
+            print(44444444444)
+            print(git_dir)
             if not os.path.exists(git_dir):
                 results['output'].append('❌ Not a git repository')
                 return results
@@ -1575,6 +1579,83 @@ class MultiProjectAIChatbotWebUI:
             thread.daemon = True
             thread.start()
 
+        # Add this endpoint to your setup_routes method, preferably in the API Routes section
+
+        @self.app.route('/api/get_conversation/<int:conversation_id>')
+        def api_get_conversation(conversation_id):
+            """Get a specific conversation by ID with all its messages and data"""
+            user = get_current_user()
+            if not user:
+                return jsonify({'success': False, 'error': 'Authentication required'}), 401
+
+            from models.database import PostgresDB
+            db = PostgresDB(self.db_config)
+
+            try:
+                # Get the conversation
+                conversation = db.get_conversation_by_id(conversation_id, user['id'])
+
+                if not conversation:
+                    return jsonify({'success': False, 'error': 'Conversation not found'}), 404
+
+                # Serialize the conversation data
+                serialized_conversation = {
+                    'id': conversation['id'],
+                    'session_id': conversation['session_id'],
+                    'query': conversation['query'],
+                    'response': conversation.get('response', ''),
+                    'yaml_response': conversation.get('yaml_response', ''),
+                    'model_used': conversation.get('model_used', ''),
+                    'provider': conversation.get('provider', ''),
+                    'application_results': conversation.get('application_results', {}),
+                    'created_at': conversation['created_at'].isoformat() if conversation['created_at'] else None
+                }
+
+                # Try to get message history for this conversation
+                try:
+                    # If your database stores individual messages, fetch them
+                    messages = db.get_conversation_messages(conversation_id)
+                    if messages:
+                        serialized_conversation['messages'] = messages
+                    else:
+                        # Fallback: create messages array from query and response
+                        serialized_conversation['messages'] = [
+                            {
+                                'role': 'user',
+                                'content': conversation['query'],
+                                'timestamp': conversation['created_at'].isoformat() if conversation['created_at'] else None
+                            },
+                            {
+                                'role': 'assistant',
+                                'content': conversation.get('response', ''),
+                                'timestamp': conversation['created_at'].isoformat() if conversation['created_at'] else None
+                            }
+                        ]
+                except Exception as e:
+                    print(f"⚠️ Could not fetch conversation messages: {e}")
+                    # Create basic messages from available data
+                    serialized_conversation['messages'] = [
+                        {
+                            'role': 'user',
+                            'content': conversation['query'],
+                            'timestamp': conversation['created_at'].isoformat() if conversation['created_at'] else None
+                        },
+                        {
+                            'role': 'assistant',
+                            'content': conversation.get('response', ''),
+                            'timestamp': conversation['created_at'].isoformat() if conversation['created_at'] else None
+                        }
+                    ]
+
+                return jsonify({
+                    'success': True,
+                    'conversation': serialized_conversation
+                })
+
+            except Exception as e:
+                print(f"❌ Error fetching conversation: {e}")
+                return jsonify({'success': False, 'error': str(e)}), 500
+
         @self.socketio.on('apply_changes')
         def handle_apply_changes(data):
             @copy_current_request_context
@@ -1667,18 +1748,10 @@ class MultiProjectAIChatbotWebUI:
                         emit('error', {'error': 'Authentication required'}, room=session_id)
                         return
 
-                    yaml_response = data['yaml_response']
-                    commit_message = data.get('commit_message', 'AI-generated changes')
+                    commit_message = data.get('commit_message', 'changes commit')
                     user_id = user_session['user_id']
 
                     print(f"💾 User {user_id} saving changes with commit: {commit_message}")
-
-                    # First apply the changes
-                    results = self.assistant.apply_changes(yaml_response)
-
-                    if 'error' in results:
-                        emit('error', {'error': f'Failed to apply changes: {results["error"]}'}, room=session_id)
-                        return
 
                     # Get current project
                     current_project = self.get_current_project(user_id)
@@ -1688,7 +1761,7 @@ class MultiProjectAIChatbotWebUI:
 
                     project_path = current_project['project_path']
 
-                    # Initialize git repo and commit changes
+                    # Initialize git repo and commit changes (no YAML required)
                     git_results = self._git_commit_changes(project_path, commit_message, user_id)
 
                     # === AUTOMATIC REINDEXING AFTER SAVE ===
@@ -1709,7 +1782,6 @@ class MultiProjectAIChatbotWebUI:
 
                     # Combine results
                     combined_results = {
-                        'apply_results': results,
                         'git_results': git_results,
                         'reindex_results': reindex_results,
                         'commit_message': commit_message,
@@ -1839,6 +1911,7 @@ class MultiProjectAIChatbotWebUI:
 
         @self.socketio.on('restart_servers')
         def handle_restart_servers(data):
+            """Handle restart servers event - FIXED VERSION"""
             @copy_current_request_context
             def restart_servers_thread():
                 try:
@@ -1849,7 +1922,7 @@ class MultiProjectAIChatbotWebUI:
                         emit('error', {'error': 'Authentication required'}, room=session_id)
                         return
 
-                    project_id = data['project_id']
+                    project_id = data.get('project_id')
                     user_id = user_session['user_id']
 
                     print(f"🔄 User {user_id} restarting server for project {project_id}")
@@ -2036,24 +2109,7 @@ class MultiProjectAIChatbotWebUI:
                 print(f"❌ Error getting models for {provider}: {e}")
                 emit('error', {'error': f'Failed to get models: {str(e)}'}, room=session_id)
 
-        @self.socketio.on('restart_servers')
-        def handle_restart_servers():
-            try:
-                session_id = request.sid
-                user_session = self.user_sessions.get(session_id)
 
-                if not user_session or not user_session['user_id']:
-                    emit('error', {'error': 'Authentication required'}, room=session_id)
-                    return
-
-                if self.assistant:
-                    self.assistant.restart_servers()
-                    emit('servers_restarted', {'message': 'All project servers restarted'}, room=session_id)
-                else:
-                    emit('error', {'error': 'No assistant loaded to restart servers'}, room=session_id)
-
-            except Exception as e:
-                emit('error', {'error': f'Failed to restart servers: {str(e)}'}, room=session_id)
 
 
         @self.socketio.on('check_api_key')

@@ -1011,8 +1011,11 @@
 
     // Save Changes function - Git commit current changes
     function saveChanges() {
-        if (!currentYaml) {
-            showNotification('❌ No YAML changes to apply first', 'error');
+        const projectSelect = document.getElementById('project-select');
+        const projectId = projectSelect.value;
+
+        if (!projectId) {
+            showNotification('❌ Please select a project first', 'error');
             return;
         }
 
@@ -1024,7 +1027,7 @@
         // Get the last query/message for commit message
         const chatMessages = document.getElementById('chat-messages');
         const messages = chatMessages.querySelectorAll('.message.user-message');
-        let lastQuery = 'AI-generated changes';
+        let lastQuery = 'changes commit'; // Default commit message
 
         if (messages.length > 0) {
             const lastMessage = messages[messages.length - 1];
@@ -1039,8 +1042,9 @@
         // Show loading state
         showNotification('💾 Committing changes to Git...', 'info');
 
+        // Send save_changes event with empty yaml_response since we're just doing git operations
         socket.emit('save_changes', {
-            yaml_response: currentYaml,
+            yaml_response: '', // Empty since we're just doing git operations
             commit_message: lastQuery
         });
     }
@@ -1544,6 +1548,187 @@
             });
     }
 
+    // Add this function to handle loading conversations
+    function loadConversation(conversationId) {
+        const token = localStorage.getItem('token');
+        if (!token) {
+            showNotification('Please login first', 'error');
+            return;
+        }
+
+        console.log(`📂 Loading conversation: ${conversationId}`);
+        showNotification('Loading conversation...', 'info');
+
+        // Show loading state in chat
+        const chatMessages = document.getElementById('chat-messages');
+        chatMessages.innerHTML = `
+        <div class="message assistant-message">
+            <div class="message-content">
+                <strong>🤖 AI Assistant:</strong> Loading conversation...
+            </div>
+        </div>
+    `;
+
+        fetch(`/api/get_conversation/${conversationId}`, {
+            headers: {
+                'Authorization': `Bearer ${token}`
+            }
+        })
+            .then(response => {
+                if (!response.ok) {
+                    throw new Error('Failed to load conversation');
+                }
+                return response.json();
+            })
+            .then(data => {
+                if (data.conversation) {
+                    displayConversationMessages(data.conversation);
+                    showNotification('Conversation loaded successfully!', 'success');
+                } else {
+                    throw new Error('No conversation data received');
+                }
+            })
+            .catch(error => {
+                console.error('Error loading conversation:', error);
+                showNotification('Error loading conversation: ' + error.message, 'error');
+
+                // Reset chat to default state
+                chatMessages.innerHTML = `
+            <div class="message assistant-message">
+                <div class="message-content">
+                    <strong>🤖 AI Assistant:</strong> Hello! I'm your multi-project AI assistant.
+                    I can help you analyze, modify, and manage your codebases.
+                    Load a project and ask me anything!
+                </div>
+            </div>
+        `;
+            });
+    }
+
+    // Add this function to display conversation messages
+    function displayConversationMessages(conversation) {
+        const chatMessages = document.getElementById('chat-messages');
+        const yamlResponse = document.getElementById('yaml-response');
+        const applicationResults = document.getElementById('application-results');
+
+        // Clear current chat
+        chatMessages.innerHTML = '';
+
+        // Store the current YAML and results
+        currentYaml = conversation.yaml_response || '';
+
+        // Display the conversation messages
+        if (conversation.messages && conversation.messages.length > 0) {
+            conversation.messages.forEach(message => {
+                const messageDiv = document.createElement('div');
+                messageDiv.className = `message ${message.role === 'user' ? 'user' : 'assistant'}-message`;
+
+                const senderName = message.role === 'user' ? '👤 You' : '🤖 AI Assistant';
+                messageDiv.innerHTML = `
+                <div class="message-content">
+                    <strong>${senderName}:</strong> ${message.content}
+                </div>
+            `;
+
+                chatMessages.appendChild(messageDiv);
+            });
+        } else {
+            // Fallback: display query and response if no message array
+            if (conversation.query) {
+                // User message
+                const userMessageDiv = document.createElement('div');
+                userMessageDiv.className = 'message user-message';
+                userMessageDiv.innerHTML = `
+                <div class="message-content">
+                    <strong>👤 You:</strong> ${conversation.query}
+                </div>
+            `;
+                chatMessages.appendChild(userMessageDiv);
+            }
+
+            if (conversation.response) {
+                // Assistant message
+                const assistantMessageDiv = document.createElement('div');
+                assistantMessageDiv.className = 'message assistant-message';
+                assistantMessageDiv.innerHTML = `
+                <div class="message-content">
+                    <strong>🤖 AI Assistant:</strong> ${conversation.response}
+                </div>
+            `;
+                chatMessages.appendChild(assistantMessageDiv);
+            }
+        }
+
+        // Display YAML response if available
+        if (conversation.yaml_response) {
+            yamlResponse.textContent = conversation.yaml_response;
+        } else {
+            yamlResponse.textContent = 'No YAML generated in this conversation';
+        }
+
+        // Display application results if available
+        if (conversation.application_results) {
+            displayResults(conversation.application_results);
+        } else {
+            applicationResults.innerHTML = 'No application results in this conversation';
+        }
+
+        // Scroll to bottom of chat
+        chatMessages.scrollTop = chatMessages.scrollHeight;
+    }
+
+    // Modify the displayConversations function to add click handlers
+    function displayConversations(conversations) {
+        const conversationList = document.getElementById('conversation-list');
+
+        if (!conversations || conversations.length === 0) {
+            conversationList.innerHTML = '<div class="conversation-item"><div class="conv-query">No conversations yet.</div></div>';
+            return;
+        }
+
+        let html = '';
+        conversations.forEach(conv => {
+            html += `
+            <div class="conversation-item" onclick="loadConversation('${conv.id}')" style="cursor: pointer;">
+                <div class="conv-header">
+                    <span class="conv-date">${new Date(conv.created_at).toLocaleString()}</span>
+                    <span class="conv-model">${conv.model_used || 'Unknown'}</span>
+                </div>
+                <div class="conv-query">${conv.query.substring(0, 100)}${conv.query.length > 100 ? '...' : ''}</div>
+            </div>
+        `;
+        });
+        conversationList.innerHTML = html;
+    }
+
+    // Add CSS for better click feedback
+    const conversationItemStyle = `
+.conversation-item {
+    transition: all 0.2s ease;
+    cursor: pointer;
+}
+
+.conversation-item:hover {
+    background: #e9ecef;
+    transform: translateX(5px);
+}
+
+.conversation-item:active {
+    background: #dee2e6;
+    transform: translateX(2px);
+}
+
+.conversation-item.loading {
+    opacity: 0.7;
+    pointer-events: none;
+}
+`;
+
+    // Inject the CSS
+    const styleSheet = document.createElement('style');
+    styleSheet.textContent = conversationItemStyle;
+    document.head.appendChild(styleSheet);
+
     // Reindex project using REST API
     function reindexProject(projectId) {
         const token = localStorage.getItem('token');
@@ -2005,28 +2190,7 @@
         projectInfoDiv.innerHTML = html;
     }
 
-    function displayConversations(conversations) {
-        const conversationList = document.getElementById('conversation-list');
 
-        if (!conversations || conversations.length === 0) {
-            conversationList.innerHTML = '<div class="conversation-item"><div class="conv-query">No conversations yet.</div></div>';
-            return;
-        }
-
-        let html = '';
-        conversations.forEach(conv => {
-            html += `
-            <div class="conversation-item">
-                <div class="conv-header">
-                    <span class="conv-date">${new Date(conv.created_at).toLocaleString()}</span>
-                    <span class="conv-model">${conv.model_used || 'Unknown'}</span>
-                </div>
-                <div class="conv-query">${conv.query.substring(0, 100)}${conv.query.length > 100 ? '...' : ''}</div>
-            </div>
-        `;
-        });
-        conversationList.innerHTML = html;
-    }
 
     function updateModelSelect(models) {
         const modelSelect = document.getElementById('model-select');
