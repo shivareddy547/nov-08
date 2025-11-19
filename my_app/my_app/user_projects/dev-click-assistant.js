@@ -15,18 +15,284 @@
     let toolbar = null;
     let globalFeatureRequest = "";
     let globalFeatureDetails = "";
-    let activeModal = null; // Keeps track of which modal is open
-
+    let activeModal = null;
 
     // ===== New Component Mode State =====
     let isNewComponentMode = false;
 
-    // ===== Utilities =====
+    // ===== Enhanced Component Details Functions =====
+    function getComponentDetails(node) {
+        if (!node) return {};
+
+        const parentComponentName = getParentComponentName(node);
+        const parentComponentDetails = getParentComponentDetails(node);
+        const childComponentNames = getChildComponentNames(node);
+        const childComponentsDetails = getChildComponentsDetails(node);
+
+        const details = {
+            name: getReactComponentName(node),
+            domPath: getEnhancedDomPath(node),
+            textContent: getElementTextContent(node),
+            tagName: node.tagName?.toLowerCase(),
+            className: node.className,
+            id: node.id,
+            rect: node.getBoundingClientRect() ? {
+                width: Math.round(node.getBoundingClientRect().width),
+                height: Math.round(node.getBoundingClientRect().height),
+                top: Math.round(node.getBoundingClientRect().top),
+                left: Math.round(node.getBoundingClientRect().left)
+            } : null,
+            reactProps: getReactProps(node),
+            reactState: getReactState(node),
+            computedStyles: getMeaningfulStyles(node),
+            ariaAttributes: getAriaAttributes(node),
+            parentComponent: parentComponentName,
+            parentComponentDetails: parentComponentDetails,
+            childComponents: childComponentNames,
+            childComponentsDetails: childComponentsDetails,
+            siblingComponents: getSiblingComponents(node),
+            timestamp: new Date().toISOString()
+        };
+
+        return details;
+    }
+
+    function getParentComponentDetails(node) {
+        let parent = node.parentElement;
+        let depth = 0;
+        while (parent && depth < 3) {
+            const parentName = getReactComponentName(parent);
+            if (parentName && parentName !== 'Unknown') {
+                return {
+                    name: parentName,
+                    tagName: parent.tagName?.toLowerCase(),
+                    className: parent.className,
+                    id: parent.id,
+                    textContent: getElementTextContent(parent),
+                    depth: depth,
+                    reactProps: getReactProps(parent),
+                    reactState: getReactState(parent),
+                    computedStyles: getMeaningfulStyles(parent)
+                };
+            }
+            parent = parent.parentElement;
+            depth++;
+        }
+        return null;
+    }
+
+    function getSiblingComponents(node) {
+        const siblings = [];
+        if (node.parentElement) {
+            const parent = node.parentElement;
+            const children = Array.from(parent.children || []);
+
+            children.forEach(child => {
+                if (child !== node) {
+                    const siblingName = getReactComponentName(child);
+                    if (siblingName && siblingName !== 'Unknown') {
+                        siblings.push({
+                            name: siblingName,
+                            tagName: child.tagName?.toLowerCase(),
+                            className: child.className,
+                            id: child.id,
+                            textContent: getElementTextContent(child),
+                            position: children.indexOf(child),
+                            reactProps: getReactProps(child),
+                            reactState: getReactState(child)
+                        });
+                    }
+                }
+            });
+        }
+        return siblings;
+    }
+
+    function getChildComponentsDetails(node) {
+        const children = Array.from(node.children || []);
+        const childDetails = [];
+
+        children.forEach((child, index) => {
+            const childName = getReactComponentName(child);
+            if (childName && childName !== 'Unknown') {
+                childDetails.push({
+                    name: childName,
+                    tagName: child.tagName?.toLowerCase(),
+                    className: child.className,
+                    id: child.id,
+                    textContent: getElementTextContent(child),
+                    index: index,
+                    depth: 1,
+                    reactProps: getReactProps(child),
+                    reactState: getReactState(child),
+                    computedStyles: getMeaningfulStyles(child)
+                });
+            }
+        });
+
+        return childDetails;
+    }
+
+    function getReactProps(node) {
+        const props = {};
+        for (const k in node) {
+            if (k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")) {
+                let fiber = node[k];
+                if (fiber && fiber.memoizedProps) {
+                    Object.keys(fiber.memoizedProps).forEach(key => {
+                        const value = fiber.memoizedProps[key];
+                        if (value !== null &&
+                            typeof value !== 'object' &&
+                            typeof value !== 'function' &&
+                            key !== 'children') {
+                            props[key] = value;
+                        }
+                    });
+                }
+            }
+        }
+        return props;
+    }
+
+    function getReactState(node) {
+        for (const k in node) {
+            if (k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")) {
+                let fiber = node[k];
+                while (fiber) {
+                    if (fiber.memoizedState) {
+                        return {
+                            hasState: true,
+                            stateType: typeof fiber.memoizedState
+                        };
+                    }
+                    fiber = fiber.return;
+                }
+            }
+        }
+        return { hasState: false };
+    }
+
+    function getMeaningfulStyles(node) {
+        const styles = {};
+        if (node.nodeType === 1) {
+            try {
+                const computed = window.getComputedStyle(node);
+                const meaningfulProps = [
+                    'display', 'position', 'flex-direction', 'justify-content', 'align-items',
+                    'width', 'height', 'padding', 'margin', 'background-color',
+                    'color', 'font-size', 'font-weight', 'border', 'border-radius',
+                    'flex', 'grid-template-columns', 'grid-template-rows'
+                ];
+
+                meaningfulProps.forEach(prop => {
+                    const value = computed.getPropertyValue(prop);
+                    if (value && value !== 'none' && value !== 'auto' && value !== '0px') {
+                        styles[prop] = value;
+                    }
+                });
+            } catch (e) {
+                console.log("Could not compute styles:", e);
+            }
+        }
+        return styles;
+    }
+
+    function getAriaAttributes(node) {
+        const ariaAttrs = {};
+        if (node.attributes) {
+            Array.from(node.attributes).forEach(attr => {
+                if (attr.name.startsWith('aria-')) {
+                    ariaAttrs[attr.name] = attr.value;
+                }
+            });
+        }
+        return ariaAttrs;
+    }
+
+    function getParentComponentName(node) {
+        let parent = node.parentElement;
+        let depth = 0;
+        while (parent && depth < 3) {
+            const parentName = getReactComponentName(parent);
+            if (parentName && parentName !== 'Unknown') {
+                return parentName;
+            }
+            parent = parent.parentElement;
+            depth++;
+        }
+        return null;
+    }
+
+    function getChildComponentNames(node) {
+        const children = Array.from(node.children || []);
+        const childComponents = [];
+
+        children.forEach(child => {
+            const childName = getReactComponentName(child);
+            if (childName && childName !== 'Unknown') {
+                childComponents.push(childName);
+            }
+        });
+
+        return childComponents;
+    }
+
+    // ===== Click Detection for New Component Mode =====
+    function getBestComponentForClick(node) {
+        if (!node) return null;
+
+        let current = node;
+        let bestComponent = null;
+        let depth = 0;
+
+        while (current && current.nodeType === 1 && depth < 10) {
+            const componentName = getReactComponentName(current);
+
+            if (componentName && componentName !== 'Unknown' && componentName !== 'element') {
+                if (!bestComponent || isBetterComponent(current, bestComponent.node)) {
+                    bestComponent = {
+                        node: current,
+                        name: componentName,
+                        domPath: getEnhancedDomPath(current),
+                        details: getComponentDetails(current)
+                    };
+                }
+            }
+
+            current = current.parentElement;
+            depth++;
+        }
+
+        return bestComponent;
+    }
+
+    function isBetterComponent(newNode, bestNode) {
+        const newIsReact = hasReactName(newNode);
+        const bestIsReact = hasReactName(bestNode);
+
+        if (newIsReact && !bestIsReact) return true;
+        if (!newIsReact && bestIsReact) return false;
+
+        const newArea = getElementArea(newNode);
+        const bestArea = getElementArea(bestNode);
+
+        return newArea < bestArea;
+    }
+
+    function hasReactName(node) {
+        const name = getReactComponentName(node);
+        return name && !name.includes('-') && name !== node.tagName.toLowerCase();
+    }
+
+    function getElementArea(node) {
+        const rect = node.getBoundingClientRect();
+        return rect ? rect.width * rect.height : Infinity;
+    }
+
+    // ===== Core Utilities =====
     const saveSelections = () => {
-        // Ensure referenceComponents exists
         if (!window.referenceComponents) window.referenceComponents = {};
 
-        // Merge reference_components from each requirement into global referenceComponents
         selections.forEach(req => {
             if (req.reference_components && Array.isArray(req.reference_components)) {
                 req.reference_components.forEach(refObj => {
@@ -36,25 +302,21 @@
                             description: refObj.description || "",
                         };
                     } else {
-                        // Update description if changed
                         referenceComponents[refObj.name].description = refObj.description || referenceComponents[refObj.name].description;
                     }
                 });
             }
         });
 
-        // Save everything together
         const dataToSave = {
-            feature_request:  "",
+            feature_request: "",
             requirements: selections,
             referenceComponents: referenceComponents,
         };
 
         localStorage.setItem("dev_requirements", JSON.stringify(dataToSave, null, 2));
-
         console.log("✅ Saved requirements with reference components:", dataToSave);
     };
-
 
     const saveReferenceComponents = () => {
         localStorage.setItem("dev_reference_components", JSON.stringify(referenceComponents));
@@ -65,7 +327,6 @@
             const saved = localStorage.getItem("dev_requirements");
             if (saved) {
                 const parsed = JSON.parse(saved);
-                // Ensure selections is an array
                 selections = Array.isArray(parsed.requirements) ? parsed.requirements : [];
             } else {
                 selections = [];
@@ -76,7 +337,6 @@
         }
     }
 
-// Call this at the start
     loadSelections();
 
     const clearSelections = () => {
@@ -88,7 +348,6 @@
     function getReactComponentName(node) {
         if (!node) return "Unknown";
 
-        // Try React fiber detection
         for (const k in node) {
             if (k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")) {
                 let fiber = node[k];
@@ -100,15 +359,12 @@
             }
         }
 
-        // Fallback: climb up DOM tree
         let current = node;
         let depth = 0;
         while (current && depth < 5) {
-            // Check for data attributes
             const dataComponent = current.getAttribute("data-component");
             if (dataComponent) return dataComponent;
 
-            // Check for meaningful class names
             const className = current.className;
             if (className && typeof className === 'string') {
                 const componentClass = className.split(' ').find(cls =>
@@ -123,11 +379,9 @@
                 if (componentClass) return componentClass;
             }
 
-            // Check for ID
             const id = current.id;
             if (id) return id;
 
-            // Check for meaningful tag names with content
             const tagName = current.tagName?.toLowerCase();
             const textContent = current.textContent?.trim();
             if (tagName && textContent && textContent.length > 0) {
@@ -140,7 +394,6 @@
             depth++;
         }
 
-        // Final fallback
         return node.tagName?.toLowerCase() || "element";
     }
 
@@ -209,92 +462,11 @@
         return childrenWithText?.textContent?.trim().substring(0, 100) || "No text content";
     }
 
-    function getAppComponentInfo() {
-        // Try to find the main App component
-        const rootElement = document.getElementById('root');
-        if (!rootElement) return null;
-
-        // Look for React components in the root
-        for (const k in rootElement) {
-            if (k.startsWith("__reactFiber$") || k.startsWith("__reactInternalInstance$")) {
-                let fiber = rootElement[k];
-                while (fiber) {
-                    if (fiber.type && (fiber.type.name === 'App' || fiber.type.name === 'Router' || fiber.type.displayName === 'Router')) {
-                        // Found a router or app component, try to extract route information
-                        return extractRouteInfo(fiber);
-                    }
-                    fiber = fiber.return;
-                }
-            }
-        }
-
-        return null;
-    }
-
-    function extractRouteInfo(fiber) {
-        const routes = [];
-        const components = new Set();
-
-        function traverseFiber(node, depth = 0) {
-            if (depth > 10) return; // Prevent infinite recursion
-
-            if (node && node.type) {
-                // Check for Route components
-                if (node.type.name === 'Route' || node.type.displayName === 'Route') {
-                    const props = node.memoizedProps || node.pendingProps || {};
-                    if (props.path) {
-                        routes.push({
-                            path: props.path,
-                            element: props.element?.type?.name || 'Unknown'
-                        });
-                    }
-                }
-
-                // Collect component names
-                if (node.type.name && node.type.name !== 'Route' && node.type.name !== 'Router') {
-                    components.add(node.type.name);
-                }
-
-                // Traverse children
-                if (node.child) {
-                    traverseFiber(node.child, depth + 1);
-                }
-            }
-
-            // Traverse siblings
-            if (node && node.sibling) {
-                traverseFiber(node.sibling, depth);
-            }
-        }
-
-        traverseFiber(fiber);
-
-        return {
-            routes: routes,
-            components: Array.from(components)
-        };
-    }
-
-    function generateAppComponentText(routeInfo) {
-        if (!routeInfo || routeInfo.routes.length === 0) {
-            return "React App with routing configuration";
-        }
-
-        const imports = [...new Set(routeInfo.components)].map(comp => `import ${comp} from './components/${comp}';`).join('\n');
-        const routes = routeInfo.routes.map(route =>
-            `        <Route path="${route.path}" element={<${route.element} />} />`
-        ).join('\n');
-
-        return `import React from 'react';\nimport { BrowserRouter as Router, Routes, Route } from 'react-router-dom';\n${imports}\n\nfunction App() {\n  return (\n    <Router>\n      <Routes>\n${routes}\n      </Routes>\n    </Router>\n  );\n}\n\nexport default App;`;
-    }
-
     function createDefaultAppComponent() {
-        // Always create a default App component
         const defaultAppCode = `import React from 'react';\nimport { BrowserRouter as Router, Routes, Route } from 'react-router-dom';\n\nfunction App() {\n  return (\n    <Router>\n      <Routes>\n        <Route path="/" element={<div>Home Page</div>} />\n        <Route path="/contact" element={<div>Contact Page</div>} />\n      </Routes>\n    </Router>\n  );\n}\n\nexport default App;`;
 
         const defaultAppText = "Complete React App with routing";
 
-        // Always add App as reference component
         referenceComponents['App'] = {
             name: 'App',
             text: defaultAppText,
@@ -303,7 +475,6 @@
             timestamp: new Date().toISOString()
         };
 
-        // Always add App requirement if not already present
         const hasAppRequirement = selections.some(req => req.component === 'App');
         if (!hasAppRequirement) {
             selections.push({
@@ -328,24 +499,20 @@
         if (!featureDetails || !featureDetails.trim()) return {};
 
         try {
-            // Clean the input - remove extra quotes and fix formatting
             let cleanedDetails = featureDetails.trim();
 
-            // If it looks like JSON but has issues, try to fix common problems
             if (cleanedDetails.includes('{') && cleanedDetails.includes('}')) {
-                // Try to parse as JSON first
                 try {
                     return JSON.parse(cleanedDetails);
                 } catch (e) {
                     console.log("❌ JSON parse failed, trying to fix formatting...");
 
-                    // Fix common JSON formatting issues
                     cleanedDetails = cleanedDetails
-                        .replace(/"\s*:\s*"/g, '": "')  // Fix spacing around colons
-                        .replace(/,\s*"/g, ', "')        // Fix spacing after commas
-                        .replace(/",\s*"/g, '", "')      // Fix spacing between properties
-                        .replace(/"\s*}/g, '"}')         // Fix spacing before closing brace
-                        .replace(/{\s*"/g, '{"');        // Fix spacing after opening brace
+                        .replace(/"\s*:\s*"/g, '": "')
+                        .replace(/,\s*"/g, ', "')
+                        .replace(/",\s*"/g, '", "')
+                        .replace(/"\s*}/g, '"}')
+                        .replace(/{\s*"/g, '{"');
 
                     try {
                         return JSON.parse(cleanedDetails);
@@ -355,7 +522,6 @@
                 }
             }
 
-            // Fallback: treat as plain text description
             return {
                 description: featureDetails
             };
@@ -400,7 +566,7 @@
         }, 3000);
     }
 
-    // ===== Input Box with Draggable functionality =====
+    // ===== Enhanced Input Box with Children as Reference Components =====
     function showInputBox(x, y, target, componentName, domPath) {
         if (activeInputBox) {
             activeInputBox.remove();
@@ -409,19 +575,21 @@
 
         const isReference = referenceComponents[componentName];
         const elementText = getElementTextContent(target);
+        const componentDetails = getComponentDetails(target);
+        const childComponents = componentDetails.childComponentsDetails || [];
 
         const box = document.createElement("div");
         box.className = "dev-input-box";
         Object.assign(box.style, {
             position: "fixed",
-            left: `${Math.min(x + 10, window.innerWidth - 450)}px`,
-            top: `${Math.min(y + 10, window.innerHeight - 350)}px`,
+            left: `${Math.min(x + 10, window.innerWidth - 550)}px`,
+            top: `${Math.min(y + 10, window.innerHeight - 550)}px`,
             background: "rgba(25, 25, 35, 0.98)",
             color: "#fff",
             padding: "15px",
             borderRadius: "8px",
             zIndex: 1000000,
-            width: "430px",
+            width: "530px",
             fontFamily: "system-ui, sans-serif",
             fontSize: "14px",
             boxShadow: "0 8px 25px rgba(0,0,0,0.5)",
@@ -429,6 +597,74 @@
             backdropFilter: "blur(10px)",
             cursor: "move"
         });
+
+        const detailsHTML = `
+            <div style="background: rgba(0,224,255,0.1); padding: 10px; border-radius: 6px; margin-bottom: 12px; border-left: 3px solid #00e0ff;">
+                <div style="font-size: 11px; color: #00e0ff; font-weight: bold; margin-bottom: 6px;">📋 COMPONENT DETAILS</div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 4px; font-size: 11px;">
+                    <div><span style="color: #888;">Tag:</span> ${componentDetails.tagName || 'N/A'}</div>
+                    <div><span style="color: #888;">ID:</span> ${componentDetails.id || 'None'}</div>
+                    ${componentDetails.rect ? `
+                        <div><span style="color: #888;">Size:</span> ${componentDetails.rect.width}×${componentDetails.rect.height}px</div>
+                        <div><span style="color: #888;">Position:</span> ${componentDetails.rect.left},${componentDetails.rect.top}</div>
+                    ` : ''}
+                    ${componentDetails.parentComponent ? `
+                        <div><span style="color: #888;">Parent:</span> ${componentDetails.parentComponent}</div>
+                    ` : ''}
+                    ${childComponents.length > 0 ? `
+                        <div><span style="color: #888;">Children:</span> ${childComponents.length}</div>
+                    ` : ''}
+                    ${Object.keys(componentDetails.ariaAttributes).length > 0 ? `
+                        <div><span style="color: #888;">ARIA:</span> ${Object.keys(componentDetails.ariaAttributes).length} attr</div>
+                    ` : ''}
+                    ${Object.keys(componentDetails.reactProps).length > 0 ? `
+                        <div><span style="color: #888;">Props:</span> ${Object.keys(componentDetails.reactProps).length}</div>
+                    ` : ''}
+                    ${componentDetails.reactState.hasState ? `
+                        <div><span style="color: #888;">State:</span> Yes</div>
+                    ` : ''}
+                </div>
+            </div>
+        `;
+
+        const childrenHTML = childComponents.length > 0 ? `
+            <div style="background: rgba(255,170,0,0.1); padding: 10px; border-radius: 6px; margin-bottom: 12px; border-left: 3px solid #ffaa00;">
+                <div style="font-size: 11px; color: #ffaa00; font-weight: bold; margin-bottom: 6px;">🧩 CHILD COMPONENTS</div>
+                <div style="max-height: 120px; overflow-y: auto;">
+                    ${childComponents.map((child, index) => `
+                        <div style="display: flex; justify-content: space-between; align-items: center; padding: 4px 0; border-bottom: 1px solid rgba(255,255,255,0.1);">
+                            <div style="flex: 1;">
+                                <div style="font-size: 11px; color: #ffaa00; font-weight: bold;">${child.name}</div>
+                                <div style="font-size: 10px; color: #888;">
+                                    ${child.tagName}${child.className ? ` .${child.className.split(' ')[0]}` : ''}${child.id ? ` #${child.id}` : ''}
+                                </div>
+                            </div>
+                            <button class="add-child-reference" data-child-name="${child.name}" style="
+                                background: #ffaa00;
+                                color: #000;
+                                border: none;
+                                padding: 2px 6px;
+                                border-radius: 3px;
+                                cursor: pointer;
+                                font-size: 9px;
+                                font-weight: bold;
+                            ">+ Ref</button>
+                        </div>
+                    `).join('')}
+                </div>
+            </div>
+        ` : '';
+
+        const selectedReferencesHTML = `
+            <div style="margin-bottom: 12px;">
+                <div style="font-size: 12px; color: #aaa; margin-bottom: 6px;">Selected Reference Components:</div>
+                <div id="selectedReferences" style="min-height: 40px; border: 1px dashed #555; border-radius: 6px; padding: 8px; background: rgba(255,255,255,0.05);">
+                    <div style="color: #666; text-align: center; font-size: 11px; padding: 10px;">
+                        No reference components selected yet
+                    </div>
+                </div>
+            </div>
+        `;
 
         box.innerHTML = `
             <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 10px; cursor: move;">
@@ -454,9 +690,14 @@
                     " title="Close">×</button>
                 </div>
             </div>
+            
+            ${detailsHTML}
+            ${childrenHTML}
+            
             <div style="font-size: 11px; color: #aaa; margin-bottom: 8px; background: rgba(0,0,0,0.3); padding: 6px; border-radius: 4px; word-break: break-all;">
                 ${domPath}
             </div>
+            
             ${elementText ? `<div style="font-size: 12px; color: #ccc; margin-bottom: 8px; padding: 8px; background: rgba(255,255,255,0.05); border-radius: 4px; border-left: 3px solid #666;">
                 📝 "${elementText}"
             </div>` : ''}
@@ -492,6 +733,8 @@
                     font-family: inherit;
                 ">${globalFeatureDetails}</textarea>
             </div>
+
+            ${selectedReferencesHTML}
             
             <textarea 
                 id="componentRequirement"
@@ -559,6 +802,83 @@
         const textarea = box.querySelector("#componentRequirement");
         textarea.focus();
 
+        let selectedReferences = new Set();
+
+        function updateSelectedReferencesDisplay() {
+            const selectedRefsContainer = box.querySelector("#selectedReferences");
+            selectedRefsContainer.innerHTML = '';
+
+            if (selectedReferences.size === 0) {
+                selectedRefsContainer.innerHTML = `
+                    <div style="color: #666; text-align: center; font-size: 11px; padding: 10px;">
+                        No reference components selected yet
+                    </div>
+                `;
+                return;
+            }
+
+            const refsList = document.createElement("div");
+            refsList.style.display = "flex";
+            refsList.style.flexWrap = "wrap";
+            refsList.style.gap = "6px";
+
+            selectedReferences.forEach(ref => {
+                const refChip = document.createElement("div");
+                refChip.style.cssText = `
+                    display: flex;
+                    align-items: center;
+                    gap: 4px;
+                    background: rgba(255,170,0,0.2);
+                    border: 1px solid #ffaa00;
+                    border-radius: 12px;
+                    padding: 2px 8px;
+                    font-size: 10px;
+                    color: #ffaa00;
+                `;
+
+                refChip.innerHTML = `
+                    <span>${ref}</span>
+                    <button class="remove-ref" data-ref="${ref}" style="
+                        background: none;
+                        border: none;
+                        color: #ffaa00;
+                        cursor: pointer;
+                        font-size: 12px;
+                        padding: 0;
+                        width: 14px;
+                        height: 14px;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        border-radius: 50%;
+                    ">×</button>
+                `;
+
+                refsList.appendChild(refChip);
+            });
+
+            selectedRefsContainer.appendChild(refsList);
+
+            selectedRefsContainer.querySelectorAll(".remove-ref").forEach(btn => {
+                btn.addEventListener("click", (e) => {
+                    const refToRemove = e.target.closest("button").getAttribute("data-ref");
+                    selectedReferences.delete(refToRemove);
+                    updateSelectedReferencesDisplay();
+                });
+            });
+        }
+
+        box.querySelectorAll(".add-child-reference").forEach(btn => {
+            btn.addEventListener("click", (e) => {
+                const childName = e.target.getAttribute("data-child-name");
+                if (!selectedReferences.has(childName)) {
+                    selectedReferences.add(childName);
+                    updateSelectedReferencesDisplay();
+                    showNotification(`✅ Added ${childName} as reference component`, "success");
+                }
+            });
+        });
+
         // ===== Draggable functionality =====
         let isDragging = false;
         let currentX;
@@ -619,33 +939,51 @@
                 return;
             }
 
-            // Update global feature request and details (persist)
             globalFeatureRequest = featureRequest;
             globalFeatureDetails = featureDetails;
-            // Save globals to localStorage so they persist across UI interactions
             localStorage.setItem("dev_global_feature_request", globalFeatureRequest);
             localStorage.setItem("dev_global_feature_details", globalFeatureDetails);
 
-            // Push new requirement object (existing component)
+            const referenceComponentsArray = Array.from(selectedReferences).map(refName => {
+                const childComponent = childComponents.find(child => child.name === refName);
+                if (childComponent) {
+                    return {
+                        name: refName,
+                        description: `Child component: ${refName}`,
+                        type: 'child',
+                        tagName: childComponent.tagName,
+                        className: childComponent.className,
+                        textContent: childComponent.textContent
+                    };
+                } else {
+                    return {
+                        name: refName,
+                        description: `Reference component: ${refName}`,
+                        type: 'reference'
+                    };
+                }
+            });
+
             selections.push({
                 component: componentName,
                 text: elementText,
                 requirement: requirementText,
                 referenceComponent: isReference ? componentName : null,
-                isNewComponent: false // Mark as existing component
+                reference_components: referenceComponentsArray,
+                isNewComponent: false,
+                componentDetails: componentDetails
             });
 
             saveSelections();
             updateCount();
 
-            // Clean up event listeners
             box.removeEventListener("mousedown", dragStart);
             document.removeEventListener("mouseup", dragEnd);
             document.removeEventListener("mousemove", drag);
 
             box.remove();
             activeInputBox = null;
-            showNotification(`✅ Requirement saved for ${componentName}`, "success");
+            showNotification(`✅ Requirement saved for ${componentName} with ${referenceComponentsArray.length} reference components`, "success");
         };
 
         box.querySelector("#referenceToggle").onclick = () => {
@@ -653,7 +991,8 @@
                 name: componentName,
                 text: elementText,
                 description: `Reference component: ${componentName}`,
-                timestamp: new Date().toISOString()
+                timestamp: new Date().toISOString(),
+                componentDetails: componentDetails
             };
 
             if (referenceComponents[componentName]) {
@@ -665,7 +1004,6 @@
             }
             saveReferenceComponents();
 
-            // Clean up event listeners
             box.removeEventListener("mousedown", dragStart);
             document.removeEventListener("mouseup", dragEnd);
             document.removeEventListener("mousemove", drag);
@@ -675,7 +1013,6 @@
         };
 
         box.querySelector("#cancelBtn").onclick = () => {
-            // Clean up event listeners
             box.removeEventListener("mousedown", dragStart);
             document.removeEventListener("mouseup", dragEnd);
             document.removeEventListener("mousemove", drag);
@@ -685,7 +1022,6 @@
         };
 
         box.querySelector("#closeBox").onclick = () => {
-            // Clean up event listeners
             box.removeEventListener("mousedown", dragStart);
             document.removeEventListener("mouseup", dragEnd);
             document.removeEventListener("mousemove", drag);
@@ -694,8 +1030,6 @@
             activeInputBox = null;
         };
 
-        // Remove outside click closing - now only close button closes
-        // Add hover effect to close button
         const closeBtn = box.querySelector("#closeBox");
         closeBtn.onmouseenter = () => {
             closeBtn.style.background = "rgba(255,255,255,0.2)";
@@ -703,10 +1037,12 @@
         closeBtn.onmouseleave = () => {
             closeBtn.style.background = "none";
         };
+
+        updateSelectedReferencesDisplay();
     }
 
-    // ===== New Component Modal =====
-    function showNewComponentModal() {
+    // ===== Enhanced New Component Modal with Context Detection =====
+    function showNewComponentModal(clickedElement = null) {
         if (activeModal) return;
         activeModal = "new_component";
 
@@ -734,93 +1070,336 @@
             color: "#fff",
             padding: "25px",
             borderRadius: "12px",
-            width: "600px",
-            maxHeight: "85%",
+            width: "800px",
+            maxHeight: "90%",
             overflowY: "auto",
             border: "1px solid #444",
         });
 
+        let contextInfo = null;
+        let suggestedReferences = new Set(["App"]);
+
+        if (clickedElement) {
+            const bestComponent = getBestComponentForClick(clickedElement);
+            if (bestComponent) {
+                contextInfo = bestComponent.details;
+
+                if (contextInfo.parentComponent) {
+                    suggestedReferences.add(contextInfo.parentComponent);
+                }
+
+                contextInfo.childComponentsDetails?.forEach(child => {
+                    suggestedReferences.add(child.name);
+                });
+
+                contextInfo.siblingComponents?.forEach(sibling => {
+                    suggestedReferences.add(sibling.name);
+                });
+            }
+        }
+
         modal.innerHTML = `
-    <h3 style="color: #00ff88; margin-bottom: 15px;">🆕 Create New Component</h3>
+            <h3 style="color: #00ff88; margin-bottom: 20px; display: flex; align-items: center; gap: 10px;">
+                <span>🆕</span>
+                <span>Create New Component</span>
+                ${contextInfo ? `<span style="font-size: 12px; color: #00e0ff; background: rgba(0,224,255,0.1); padding: 4px 8px; border-radius: 10px;">Context Detected</span>` : ''}
+            </h3>
 
-    <label style="display:block; font-size:13px; color:#ccc; margin-bottom:5px;">Component Name</label>
-    <input id="newComponentName" style="width:100%; padding:8px; border-radius:6px; border:none; margin-bottom:12px; background:#2a2a3a; color:#fff;" placeholder="e.g. ProductList" />
+            ${contextInfo ? `
+            <div style="background: rgba(0,224,255,0.1); padding: 15px; border-radius: 8px; margin-bottom: 15px; border-left: 4px solid #00e0ff;">
+                <div style="font-size: 12px; color: #00e0ff; font-weight: bold; margin-bottom: 8px;">🎯 Click Context Analysis</div>
+                <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 8px; font-size: 11px;">
+                    <div><span style="color: #888;">Clicked Component:</span> ${contextInfo.name}</div>
+                    <div><span style="color: #888;">Tag:</span> ${contextInfo.tagName || 'N/A'}</div>
+                    ${contextInfo.parentComponent ? `
+                        <div><span style="color: #888;">Parent:</span> ${contextInfo.parentComponent}</div>
+                    ` : ''}
+                    ${contextInfo.childComponentsDetails?.length > 0 ? `
+                        <div><span style="color: #888;">Children:</span> ${contextInfo.childComponentsDetails.length}</div>
+                    ` : ''}
+                    ${contextInfo.siblingComponents?.length > 0 ? `
+                        <div><span style="color: #888;">Siblings:</span> ${contextInfo.siblingComponents.length}</div>
+                    ` : ''}
+                </div>
+            </div>
+            ` : ''}
 
-    <label style="display:block; font-size:13px; color:#ccc; margin-bottom:5px;">Component Type</label>
-    <input id="newComponentType" style="width:100%; padding:8px; border-radius:6px; border:none; margin-bottom:12px; background:#2a2a3a; color:#fff;" placeholder="e.g. component / page / context" />
+            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 15px; margin-bottom: 15px;">
+                <div>
+                    <label style="display:block; font-size:13px; color:#ccc; margin-bottom:5px;">Component Name *</label>
+                    <input id="newComponentName" style="width:100%; padding:10px; border-radius:6px; border:1px solid #555; background:#2a2a3a; color:#fff; font-size:14px;" placeholder="e.g. ProductList" />
+                </div>
+                <div>
+                    <label style="display:block; font-size:13px; color:#ccc; margin-bottom:5px;">Component Type *</label>
+                    <select id="newComponentType" style="width:100%; padding:10px; border-radius:6px; border:1px solid #555; background:#2a2a3a; color:#fff; font-size:14px;">
+                        <option value="component">Component</option>
+                        <option value="page">Page</option>
+                        <option value="layout">Layout</option>
+                        <option value="context">Context</option>
+                        <option value="hook">Hook</option>
+                        <option value="util">Utility</option>
+                    </select>
+                </div>
+            </div>
 
-    <label style="display:block; font-size:13px; color:#ccc; margin-bottom:5px;">Requirement / Description</label>
-    <textarea id="newComponentRequirement" rows="4" style="width:100%; padding:8px; border-radius:6px; border:none; background:#2a2a3a; color:#fff; resize:vertical; margin-bottom:12px;"></textarea>
+            <div style="margin-bottom: 15px;">
+                <label style="display:block; font-size:13px; color:#ccc; margin-bottom:5px;">Requirement / Description *</label>
+                <textarea id="newComponentRequirement" rows="4" style="width:100%; padding:10px; border-radius:6px; border:1px solid #555; background:#2a2a3a; color:#fff; resize:vertical; font-size:14px;" placeholder="Describe what this component should do..."></textarea>
+            </div>
 
-    <label style="display:block; font-size:13px; color:#ccc; margin-bottom:5px;">Reference Components (App added by default)</label>
-    <select id="newReferenceComponents" multiple style="width:100%; padding:8px; border-radius:6px; border:none; background:#2a2a3a; color:#fff; height:120px; margin-bottom:12px;"></select>
+            <div style="margin-bottom: 15px;">
+                <div style="display: flex; justify-content: between; align-items: center; margin-bottom: 8px;">
+                    <label style="font-size:13px; color:#ccc;">Reference Components</label>
+                    <span style="font-size:11px; color:#888; margin-left: auto;">App is included by default</span>
+                </div>
+                
+                <div style="display: grid; grid-template-columns: 1fr auto; gap: 10px; margin-bottom: 10px;">
+                    <select id="availableReferences" style="padding:8px; border-radius:6px; border:1px solid #555; background:#2a2a3a; color:#fff; font-size:13px;">
+                        <option value="">Select a reference component...</option>
+                    </select>
+                    <button id="addReference" style="padding:8px 12px; background:#00e0ff; color:#000; border:none; border-radius:6px; cursor:pointer; font-weight:bold; white-space:nowrap;">Add Reference</button>
+                </div>
+                
+                <div id="selectedReferences" style="min-height: 40px; border: 1px dashed #555; border-radius: 6px; padding: 10px; background: rgba(255,255,255,0.05);">
+                    <div style="color: #666; text-align: center; font-size: 12px; padding: 10px;">
+                        No reference components selected. App will be included by default.
+                    </div>
+                </div>
 
-    <div id="referenceDescriptionsContainer" style="margin-bottom:20px;"></div>
+                ${contextInfo ? `
+                <div style="margin-top: 10px;">
+                    <div style="font-size: 12px; color: #00e0ff; margin-bottom: 6px;">💡 Suggested References (from click context):</div>
+                    <div id="suggestedReferences" style="display: flex; flex-wrap: wrap; gap: 6px;"></div>
+                </div>
+                ` : ''}
+            </div>
 
-    <div style="text-align:right;">
-      <button id="cancelNewComponent" style="padding:8px 14px; background:#555; color:#fff; border:none; border-radius:6px; margin-right:10px; cursor:pointer;">Cancel</button>
-      <button id="saveNewComponent" style="padding:8px 14px; background:#00ff88; color:#000; border:none; border-radius:6px; font-weight:bold; cursor:pointer;">Save</button>
-    </div>
-  `;
+            <div id="referenceDescriptionsContainer" style="margin-bottom:20px;"></div>
+
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 25px; padding-top: 20px; border-top: 1px solid #444;">
+                <div style="font-size: 12px; color: #888;">
+                    * Required fields
+                </div>
+                <div style="display: flex; gap: 10px;">
+                    <button id="cancelNewComponent" style="padding:10px 20px; background:#555; color:#fff; border:none; border-radius:6px; cursor:pointer; font-size:13px;">Cancel</button>
+                    <button id="saveNewComponent" style="padding:10px 20px; background:#00ff88; color:#000; border:none; border-radius:6px; font-weight:bold; cursor:pointer; font-size:13px;">💾 Save New Component</button>
+                </div>
+            </div>
+        `;
 
         overlay.appendChild(modal);
         document.body.appendChild(overlay);
 
-        const refSelect = modal.querySelector("#newReferenceComponents");
+        const availableRefsSelect = modal.querySelector("#availableReferences");
+        const addRefButton = modal.querySelector("#addReference");
+        const selectedRefsContainer = modal.querySelector("#selectedReferences");
         const refDescContainer = modal.querySelector("#referenceDescriptionsContainer");
+        const suggestedRefsContainer = modal.querySelector("#suggestedReferences");
 
-        // 🧠 Fetch all reference components dynamically (you can modify this list or make it API-based)
-        // If you already have them stored somewhere (like `referenceComponents` array), use that instead.
-        let availableRefs = [];
-        // try {
-        //     availableRefs = Object.keys(referenceComponents || {}); // e.g. { App: {...}, Header: {...} }
-        // } catch {
-        //     availableRefs = ["App", "Header", "ContactForm"]; // fallback
-        // }
-        availableRefs = ["App", "Header", "ContactForm"];
-        // Populate the multi-select
+        const availableRefs = Object.keys(referenceComponents).filter(ref => ref !== 'App');
+
         availableRefs.forEach((ref) => {
             const opt = document.createElement("option");
             opt.value = ref;
             opt.textContent = ref;
-            refSelect.appendChild(opt);
+            availableRefsSelect.appendChild(opt);
         });
 
-        // Create description boxes when selecting components
-        refSelect.addEventListener("change", () => {
-            refDescContainer.innerHTML = "";
-            const selectedRefs = Array.from(refSelect.selectedOptions).map(
-                (opt) => opt.value
-            );
+        let selectedReferences = new Set(["App"]);
 
-            selectedRefs.forEach((ref) => {
-                const div = document.createElement("div");
-                div.style.marginBottom = "10px";
-                div.innerHTML = `
-        <label style="display:block; font-size:13px; color:#ccc; margin-bottom:3px;">${ref} Description</label>
-        <textarea data-ref="${ref}" rows="2" style="width:100%; padding:6px; border-radius:6px; border:none; background:#2a2a3a; color:#fff; resize:vertical;"></textarea>
-      `;
-                refDescContainer.appendChild(div);
+        if (contextInfo && suggestedRefsContainer) {
+            suggestedReferences.forEach(ref => {
+                if (ref !== "App" && !selectedReferences.has(ref)) {
+                    const suggestionChip = document.createElement("div");
+                    suggestionChip.style.cssText = `
+                        display: flex;
+                        align-items: center;
+                        gap: 6px;
+                        background: rgba(0,224,255,0.2);
+                        border: 1px solid #00e0ff;
+                        border-radius: 12px;
+                        padding: 4px 10px;
+                        font-size: 11px;
+                        color: #00e0ff;
+                        cursor: pointer;
+                        transition: all 0.2s;
+                    `;
+
+                    suggestionChip.innerHTML = `
+                        <span>${ref}</span>
+                        <button class="add-suggestion" data-ref="${ref}" style="
+                            background: #00e0ff;
+                            color: #000;
+                            border: none;
+                            padding: 2px 6px;
+                            border-radius: 8px;
+                            cursor: pointer;
+                            font-size: 10px;
+                            font-weight: bold;
+                        ">+ Add</button>
+                    `;
+
+                    suggestionChip.addEventListener("mouseenter", () => {
+                        suggestionChip.style.background = "rgba(0,224,255,0.3)";
+                    });
+                    suggestionChip.addEventListener("mouseleave", () => {
+                        suggestionChip.style.background = "rgba(0,224,255,0.2)";
+                    });
+
+                    suggestedRefsContainer.appendChild(suggestionChip);
+                }
             });
+
+            suggestedRefsContainer.querySelectorAll(".add-suggestion").forEach(btn => {
+                btn.addEventListener("click", (e) => {
+                    e.stopPropagation();
+                    const ref = e.target.getAttribute("data-ref");
+                    if (!selectedReferences.has(ref)) {
+                        selectedReferences.add(ref);
+                        updateSelectedReferencesDisplay();
+                        updateReferenceDescriptions();
+                        showNotification(`✅ Added ${ref} as reference component`, "success");
+                        e.target.closest("div").remove();
+                    }
+                });
+            });
+        }
+
+        addRefButton.addEventListener("click", () => {
+            const selectedRef = availableRefsSelect.value;
+            if (selectedRef && !selectedReferences.has(selectedRef)) {
+                selectedReferences.add(selectedRef);
+                updateSelectedReferencesDisplay();
+                updateReferenceDescriptions();
+            }
         });
 
-        // Close modal function
+        function updateSelectedReferencesDisplay() {
+            selectedRefsContainer.innerHTML = '';
+
+            if (selectedReferences.size === 0) {
+                selectedRefsContainer.innerHTML = `
+                    <div style="color: #666; text-align: center; font-size: 12px; padding: 10px;">
+                        No reference components selected. App will be included by default.
+                    </div>
+                `;
+                return;
+            }
+
+            const refsList = document.createElement("div");
+            refsList.style.display = "flex";
+            refsList.style.flexWrap = "wrap";
+            refsList.style.gap = "8px";
+
+            selectedReferences.forEach(ref => {
+                const refChip = document.createElement("div");
+                refChip.style.cssText = `
+                    display: flex;
+                    align-items: center;
+                    gap: 6px;
+                    background: rgba(255,170,0,0.2);
+                    border: 1px solid #ffaa00;
+                    border-radius: 16px;
+                    padding: 4px 10px;
+                    font-size: 12px;
+                    color: #ffaa00;
+                `;
+
+                refChip.innerHTML = `
+                    <span>${ref}</span>
+                    <button class="remove-ref" data-ref="${ref}" style="
+                        background: none;
+                        border: none;
+                        color: #ffaa00;
+                        cursor: pointer;
+                        font-size: 14px;
+                        padding: 0;
+                        width: 16px;
+                        height: 16px;
+                        display: flex;
+                        align-items: center;
+                        justify-content: center;
+                        border-radius: 50%;
+                    ">×</button>
+                `;
+
+                refsList.appendChild(refChip);
+            });
+
+            selectedRefsContainer.appendChild(refsList);
+
+            selectedRefsContainer.querySelectorAll(".remove-ref").forEach(btn => {
+                btn.addEventListener("click", (e) => {
+                    const refToRemove = e.target.closest("button").getAttribute("data-ref");
+                    if (refToRemove !== "App") {
+                        selectedReferences.delete(refToRemove);
+                        updateSelectedReferencesDisplay();
+                        updateReferenceDescriptions();
+                    } else {
+                        showNotification("⚠️ App component cannot be removed", "warning");
+                    }
+                });
+            });
+        }
+
+        function updateReferenceDescriptions() {
+            refDescContainer.innerHTML = '';
+
+            if (selectedReferences.size === 0) return;
+
+            const header = document.createElement("div");
+            header.style.cssText = `
+                font-size: 14px;
+                color: #ffaa00;
+                font-weight: bold;
+                margin-bottom: 10px;
+                padding-bottom: 5px;
+                border-bottom: 1px solid #444;
+            `;
+            header.textContent = "Reference Component Descriptions";
+            refDescContainer.appendChild(header);
+
+            selectedReferences.forEach(ref => {
+                let defaultDescription = `Reference component: ${ref}`;
+
+                if (ref === "App") {
+                    defaultDescription = "Main application component that will import and use this component";
+                } else if (contextInfo) {
+                    if (ref === contextInfo.name) {
+                        defaultDescription = `Clicked component that inspired this new component`;
+                    } else if (ref === contextInfo.parentComponent) {
+                        defaultDescription = `Parent component that will contain this new component`;
+                    } else if (contextInfo.childComponentsDetails?.some(child => child.name === ref)) {
+                        defaultDescription = `Child component that this new component might interact with`;
+                    } else if (contextInfo.siblingComponents?.some(sibling => sibling.name === ref)) {
+                        defaultDescription = `Sibling component that shares similar context`;
+                    }
+                }
+
+                const refDiv = document.createElement("div");
+                refDiv.style.marginBottom = "15px";
+                refDiv.innerHTML = `
+                    <label style="display:block; font-size:13px; color:#ccc; margin-bottom:5px;">
+                        <span style="color: #ffaa00;">⭐</span> ${ref}
+                        ${ref === "App" ? '<span style="color: #00ff88; font-size: 10px; margin-left: 8px;">(Required)</span>' : ''}
+                    </label>
+                    <textarea data-ref="${ref}" rows="2" style="width:100%; padding:8px; border-radius:6px; border:1px solid #555; background:#2a2a3a; color:#fff; resize:vertical; font-size:13px;" 
+                        placeholder="Describe how ${ref} component relates to this new component...">${referenceComponents[ref]?.description || defaultDescription}</textarea>
+                `;
+                refDescContainer.appendChild(refDiv);
+            });
+        }
+
         const closeModal = () => {
             overlay.remove();
             activeModal = null;
-        };
-
-        // Event handlers - using direct function references
-        const cancelHandler = (e) => {
-            e.stopPropagation();
-            closeModal();
         };
 
         const saveHandler = (e) => {
             e.stopPropagation();
 
             const name = modal.querySelector("#newComponentName").value.trim();
-            const type = modal.querySelector("#newComponentType").value.trim();
+            const type = modal.querySelector("#newComponentType").value;
             const req = modal.querySelector("#newComponentRequirement").value.trim();
 
             if (!name || !req) {
@@ -828,75 +1407,84 @@
                 return;
             }
 
-            // Gather selected refs + always include App
-            const selectedRefs = Array.from(refSelect.selectedOptions).map(
-                (opt) => opt.value
-            );
-            const allRefs = Array.from(new Set(["App", ...selectedRefs])); // ensure no duplicates
+            const allRefs = Array.from(selectedReferences);
+            const reqReferenceComponents = [];
 
-            // Build referenceComponents for this requirement
-            const reqReferenceComponents = allRefs.map((ref) => {
+            allRefs.forEach(ref => {
                 const textarea = refDescContainer.querySelector(`textarea[data-ref="${ref}"]`);
-                const desc = textarea ? textarea.value.trim() : "";
-                // Update global referenceComponents object
+                const description = textarea ? textarea.value.trim() :
+                    (ref === "App" ? "Main application component" : `Reference for ${ref} component`);
+
+                const refComponent = {
+                    name: ref,
+                    description: description,
+                    ...(referenceComponents[ref] || {})
+                };
+
+                reqReferenceComponents.push(refComponent);
+
                 if (!referenceComponents[ref]) {
-                    referenceComponents[ref] = {
-                        name: ref,
-                        description: desc || `Reference for ${ref} component`,
-                    };
+                    referenceComponents[ref] = refComponent;
+                } else {
+                    referenceComponents[ref].description = description;
                 }
-                return referenceComponents[ref];
             });
 
-            // Push new requirement entry
             const newReq = {
                 component: name,
                 componentType: type || "component",
                 requirement: req,
-                referenceComponents: reqReferenceComponents,
+                reference_components: reqReferenceComponents,
                 isNewComponent: true,
+                context: contextInfo ? {
+                    clickedComponent: contextInfo.name,
+                    parentComponent: contextInfo.parentComponent,
+                    childComponents: contextInfo.childComponents,
+                    siblingComponents: contextInfo.siblingComponents?.map(s => s.name) || []
+                } : null,
+                timestamp: new Date().toISOString()
             };
 
             selections.push(newReq);
 
-            // Save everything to localStorage
             const dataToSave = {
-                feature_request: "", // can add input if needed
+                feature_request: globalFeatureRequest,
+                feature_details: globalFeatureDetails,
                 requirements: selections,
                 referenceComponents: referenceComponents,
             };
+
             localStorage.setItem("dev_requirements", JSON.stringify(dataToSave, null, 2));
+            saveReferenceComponents();
 
             closeModal();
 
-            // Update the UI
             updateCount();
-            showNotification(`✅ New component "${name}" added`, "success");
+            showNotification(`✅ New component "${name}" created with ${reqReferenceComponents.length} reference components`, "success");
 
-            // Show review modal to confirm
-            showReviewModal();
+            setTimeout(() => {
+                showReviewModal();
+            }, 500);
         };
 
-        // Attach event listeners directly to buttons
-        const cancelBtn = modal.querySelector("#cancelNewComponent");
-        const saveBtn = modal.querySelector("#saveNewComponent");
+        const cancelHandler = (e) => {
+            e.stopPropagation();
+            closeModal();
+        };
 
-        cancelBtn.addEventListener("click", cancelHandler);
-        saveBtn.addEventListener("click", saveHandler);
+        modal.querySelector("#saveNewComponent").addEventListener("click", saveHandler);
+        modal.querySelector("#cancelNewComponent").addEventListener("click", cancelHandler);
 
-        // Close when clicking outside the modal
         overlay.addEventListener("click", (e) => {
             if (e.target === overlay) {
                 closeModal();
             }
         });
 
-        // Prevent modal close when clicking inside modal
         modal.addEventListener("click", (e) => {
             e.stopPropagation();
         });
 
-        // Also close on Escape key
         const escapeHandler = (e) => {
             if (e.key === "Escape") {
                 closeModal();
@@ -905,18 +1493,21 @@
         };
         document.addEventListener("keydown", escapeHandler);
 
-        // Clean up escape handler when modal closes
         overlay.addEventListener("click", (e) => {
             if (e.target === overlay) {
                 document.removeEventListener("keydown", escapeHandler);
                 closeModal();
             }
         });
+
+        updateSelectedReferencesDisplay();
+        updateReferenceDescriptions();
+
+        modal.querySelector("#newComponentName").focus();
     }
 
     // ===== Toolbar =====
     function buildToolbar() {
-        // Remove existing toolbar if any
         const existingToolbar = document.querySelector(".dev-toolbar");
         if (existingToolbar) {
             existingToolbar.remove();
@@ -968,7 +1559,6 @@
                 ">${referenceCount}</span>
             </div>
             
-            <!-- Add New Component Mode Toggle -->
             <div style="display: flex; align-items: center; gap: 8px; margin-bottom: 12px; padding: 8px; background: rgba(255,255,255,0.05); border-radius: 6px;">
                 <span style="font-size: 12px; color: #aaa;">Mode:</span>
                 <button id="toggleMode" style="
@@ -993,10 +1583,9 @@
                 <button id="clearBtn" title="Clear all" style="flex: 1;">🗑️ Clear</button>
             </div>
             
-            <!-- New Component Mode Instructions -->
             ${isNewComponentMode ? `
             <div style="margin-top: 10px; font-size: 11px; color: #00ff88; text-align: center; padding: 6px; background: rgba(0,255,136,0.1); border-radius: 4px; border: 1px solid #00ff88;">
-                🆕 New Component Mode: Click anywhere to add new component
+                🆕 New Component Mode: Click anywhere to add new component with context detection
             </div>
             ` : `
             <div style="margin-top: 10px; font-size: 11px; color: #888; text-align: center; padding: 6px; background: rgba(0,0,0,0.3); border-radius: 4px;">
@@ -1007,7 +1596,6 @@
 
         document.body.appendChild(toolbar);
 
-        // Style buttons
         toolbar.querySelectorAll("button").forEach(btn => {
             Object.assign(btn.style, {
                 padding: "8px 12px",
@@ -1031,7 +1619,6 @@
             };
         });
 
-        // Specific button styles
         toolbar.querySelector("#sendBtn").style.background = "#00e0ff";
         toolbar.querySelector("#sendBtn").style.color = "#000";
         toolbar.querySelector("#referencesBtn").style.background = "#ffaa00";
@@ -1039,7 +1626,6 @@
         toolbar.querySelector("#toggleMode").style.background = isNewComponentMode ? "#00ff88" : "#444";
         toolbar.querySelector("#toggleMode").style.color = isNewComponentMode ? "#000" : "#fff";
 
-        // Event handlers
         toolbar.querySelector("#reviewBtn").onclick = showReviewModal;
         toolbar.querySelector("#referencesBtn").onclick = showReferencesModal;
         toolbar.querySelector("#sendBtn").onclick = sendToBackend;
@@ -1059,12 +1645,11 @@
             }
         };
 
-        // Add mode toggle handler
         toolbar.querySelector("#toggleMode").onclick = () => {
             isNewComponentMode = !isNewComponentMode;
-            buildToolbar(); // Rebuild toolbar to reflect mode change
+            buildToolbar();
             showNotification(
-                isNewComponentMode ? "🆕 New Component Mode: Click anywhere to add new component" : "✏️ Edit Mode: Ctrl+Click to modify existing components",
+                isNewComponentMode ? "🆕 New Component Mode: Click anywhere to add new component with context detection" : "✏️ Edit Mode: Ctrl+Click to modify existing components",
                 "info"
             );
         };
@@ -1081,15 +1666,11 @@
         }
     }
 
-
-
     // ===== Review Modal =====
     function showReviewModal() {
-        // Prevent opening if another modal is active
         if (activeModal) return;
         activeModal = 'review';
 
-        // Remove any existing overlay just in case
         document.querySelectorAll(".dev-modal-overlay").forEach(el => el.remove());
 
         const overlay = document.createElement("div");
@@ -1115,14 +1696,13 @@
             padding: "25px",
             borderRadius: "12px",
             width: "90%",
-            maxWidth: "700px",
+            maxWidth: "900px",
             maxHeight: "80%",
             overflowY: "auto",
             border: "1px solid #444",
             boxShadow: "0 20px 40px rgba(0,0,0,0.5)"
         });
 
-        // Separate new and existing components
         const newComponents = selections.filter(req => req.isNewComponent);
         const existingComponents = selections.filter(req => !req.isNewComponent);
 
@@ -1215,7 +1795,6 @@
         const newComponentsList = modal.querySelector("#newComponentsList");
         const existingComponentsList = modal.querySelector("#existingComponentsList");
 
-        // Render new components
         if (newComponents.length > 0) {
             newComponents.forEach((req, index) => {
                 const reqElement = document.createElement("div");
@@ -1228,6 +1807,19 @@
                     transition: background 0.2s;
                 `;
 
+                const refComponentsHTML = req.reference_components && req.reference_components.length > 0 ? `
+                    <div style="margin-top: 8px;">
+                        <div style="font-size: 11px; color: #ffaa00; font-weight: bold; margin-bottom: 4px;">Reference Components:</div>
+                        <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                            ${req.reference_components.map(ref => `
+                                <span style="background: rgba(255,170,0,0.2); color: #ffaa00; padding: 2px 8px; border-radius: 10px; font-size: 10px; border: 1px solid #ffaa00;">
+                                    ${ref.name}
+                                </span>
+                            `).join('')}
+                        </div>
+                    </div>
+                ` : '';
+
                 reqElement.innerHTML = `
                     <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px;">
                         <div style="flex: 1;">
@@ -1236,10 +1828,6 @@
                                 <span style="background: #00ff88; color: #000; padding: 2px 6px; border-radius: 10px; font-size: 10px; font-weight: bold;">
                                     NEW ${req.componentType?.toUpperCase() || 'COMPONENT'}
                                 </span>
-                                ${req.referenceComponent ?
-                    `<span style="background: #ffaa00; color: #000; padding: 2px 6px; border-radius: 10px; font-size: 10px; font-weight: bold;">REFERENCE: ${req.referenceComponent}</span>` :
-                    ''
-                }
                             </div>
                         </div>
                         <button class="deleteReq" data-index="${selections.indexOf(req)}" style="
@@ -1256,13 +1844,13 @@
                     <div style="margin: 10px 0; font-size: 14px; line-height: 1.4; background: rgba(0,0,0,0.3); padding: 10px; border-radius: 4px;">
                         ${req.requirement}
                     </div>
+                    ${refComponentsHTML}
                 `;
 
                 newComponentsList.appendChild(reqElement);
             });
         }
 
-        // Render existing components
         if (existingComponents.length > 0) {
             existingComponents.forEach((req, index) => {
                 const reqElement = document.createElement("div");
@@ -1274,6 +1862,31 @@
                     border-left: 4px solid #00e0ff;
                     transition: background 0.2s;
                 `;
+
+                const componentDetailsHTML = req.componentDetails ? `
+                    <div style="background: rgba(0,224,255,0.1); padding: 10px; border-radius: 4px; margin: 8px 0; font-size: 11px;">
+                        <div style="color: #00e0ff; font-weight: bold; margin-bottom: 4px;">📋 Component Details:</div>
+                        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 2px;">
+                            <div><span style="color: #888;">Tag:</span> ${req.componentDetails.tagName || 'N/A'}</div>
+                            <div><span style="color: #888;">Size:</span> ${req.componentDetails.rect ? `${req.componentDetails.rect.width}×${req.componentDetails.rect.height}px` : 'N/A'}</div>
+                            <div><span style="color: #888;">Props:</span> ${Object.keys(req.componentDetails.reactProps || {}).length}</div>
+                            <div><span style="color: #888;">State:</span> ${req.componentDetails.reactState?.hasState ? 'Yes' : 'No'}</div>
+                        </div>
+                    </div>
+                ` : '';
+
+                const refComponentsHTML = req.reference_components && req.reference_components.length > 0 ? `
+                    <div style="margin-top: 8px;">
+                        <div style="font-size: 11px; color: #ffaa00; font-weight: bold; margin-bottom: 4px;">Reference Components:</div>
+                        <div style="display: flex; flex-wrap: wrap; gap: 6px;">
+                            ${req.reference_components.map(ref => `
+                                <span style="background: rgba(255,170,0,0.2); color: #ffaa00; padding: 2px 8px; border-radius: 10px; font-size: 10px; border: 1px solid #ffaa00;">
+                                    ${ref.name}${ref.type === 'child' ? ' 🧩' : ''}
+                                </span>
+                            `).join('')}
+                        </div>
+                    </div>
+                ` : '';
 
                 reqElement.innerHTML = `
                     <div style="display: flex; justify-content: space-between; align-items: flex-start; margin-bottom: 8px;">
@@ -1300,6 +1913,8 @@
                     <div style="margin: 10px 0; font-size: 14px; line-height: 1.4; background: rgba(0,0,0,0.3); padding: 10px; border-radius: 4px;">
                         ${req.requirement}
                     </div>
+                    ${componentDetailsHTML}
+                    ${refComponentsHTML}
                     ${req.text ? `
                     <div style="font-size: 12px; color: #ccc; margin-bottom: 8px; padding: 6px; background: rgba(255,255,255,0.05); border-radius: 4px;">
                         📝 "${req.text}"
@@ -1311,7 +1926,6 @@
             });
         }
 
-        // Add delete handlers
         modal.querySelectorAll(".deleteReq").forEach(btn => {
             btn.onclick = (e) => {
                 const index = parseInt(e.target.getAttribute("data-index"));
@@ -1326,8 +1940,6 @@
             };
         });
 
-
-        // Export JSON
         modal.querySelector("#exportJson").onclick = () => {
             const dataStr = JSON.stringify({
                 requirements: selections,
@@ -1345,7 +1957,6 @@
             showNotification("📥 Requirements exported", "success");
         };
 
-        // Close handlers
         const closeModal = () => {
             overlay.remove();
             activeModal = null;
@@ -1356,15 +1967,12 @@
         overlay.appendChild(modal);
         document.body.appendChild(overlay);
 
-        // Close on overlay click
         overlay.onclick = (e) => {
             if (e.target === overlay) {
                 closeModal();
             }
         };
     }
-
-
 
     function showReferencesModal() {
         const overlay = document.createElement("div");
@@ -1441,6 +2049,12 @@
                     border-left: 4px solid #ffaa00;
                 `;
 
+                const detailsHTML = ref.componentDetails ? `
+                    <div style="font-size: 11px; color: #ccc; margin-top: 6px; padding: 6px; background: rgba(255,170,0,0.1); border-radius: 4px;">
+                        <div>Tag: ${ref.componentDetails.tagName || 'N/A'} | Size: ${ref.componentDetails.rect ? `${ref.componentDetails.rect.width}×${ref.componentDetails.rect.height}px` : 'N/A'}</div>
+                    </div>
+                ` : '';
+
                 refElement.innerHTML = `
                     <div style="display: flex; justify-content: space-between; align-items: flex-start;">
                         <div style="flex: 1;">
@@ -1448,6 +2062,7 @@
                             <div style="font-size: 12px; color: #ccc; margin-top: 4px;">
                                 ${ref.description || "No description"}
                             </div>
+                            ${detailsHTML}
                             <div style="font-size: 11px; color: #888; margin-top: 4px;">
                                 ${new Date(ref.timestamp).toLocaleString()}
                             </div>
@@ -1500,15 +2115,11 @@
         try {
             showNotification("📤 Sending requirements to backend...", "info");
 
-            // ALWAYS create default App component before sending
-            console.log("🔄 Always adding App component to response...");
             createDefaultAppComponent();
 
-            // Parse feature details properly
             const parsedFeatureDetails = parseFeatureDetails(globalFeatureDetails);
             console.log("📋 Parsed feature details:", parsedFeatureDetails);
 
-            // Construct the payload - ALWAYS include App component
             const payload = {
                 feature_request: globalFeatureRequest,
                 requirements: selections.map(req => ({
@@ -1516,8 +2127,10 @@
                     text: req.text,
                     requirement: req.requirement,
                     referenceComponent: req.referenceComponent,
-                    isNewComponent: req.isNewComponent || false, // Include the new component flag
-                    componentType: req.componentType || 'component'
+                    isNewComponent: req.isNewComponent || false,
+                    componentType: req.componentType || 'component',
+                    componentDetails: req.componentDetails,
+                    reference_components: req.reference_components || []
                 })),
                 referenceComponents: Object.keys(referenceComponents).reduce((acc, key) => {
                     const ref = referenceComponents[key];
@@ -1525,14 +2138,14 @@
                         name: ref.name,
                         text: ref.text,
                         description: ref.description || `Reference component: ${ref.name}`,
-                        ...(ref.appCode && { appCode: ref.appCode })
+                        ...(ref.appCode && { appCode: ref.appCode }),
+                        ...(ref.componentDetails && { componentDetails: ref.componentDetails })
                     };
                     return acc;
                 }, {}),
                 feature_details: Object.keys(parsedFeatureDetails).length > 0 ? parsedFeatureDetails : undefined
             };
 
-            // ALWAYS ensure App component is in requirements
             const hasAppInRequirements = payload.requirements.some(req => req.component === 'App');
             if (!hasAppInRequirements) {
                 payload.requirements.push({
@@ -1545,7 +2158,6 @@
                 });
             }
 
-            // ALWAYS ensure App component is in referenceComponents
             if (!payload.referenceComponents['App']) {
                 payload.referenceComponents['App'] = {
                     name: 'App',
@@ -1555,7 +2167,6 @@
                 };
             }
 
-            // Remove feature_details if it's empty
             if (payload.feature_details && Object.keys(payload.feature_details).length === 0) {
                 delete payload.feature_details;
             }
@@ -1597,21 +2208,20 @@
 
     // ===== Event Listeners =====
     function setupEventListeners() {
-        // Click handler - different behavior based on mode
         document.addEventListener("click", (e) => {
-            // Ignore clicks on our own UI elements, overlays, or modals
             if (activeInputBox || e.target.closest(".dev-input-box") || e.target.closest(".dev-toolbar") || e.target.closest(".dev-modal") || e.target.closest(".dev-modal-overlay")) {
                 return;
             }
 
             if (isNewComponentMode) {
-                // In new component mode, show the new component modal on any click
                 e.preventDefault();
                 e.stopPropagation();
-                showNewComponentModal();
+
+                const clickedElement = e.target;
+                highlightElement(clickedElement);
+
+                showNewComponentModal(clickedElement);
             } else {
-                // In existing mode, ONLY use Ctrl+Click for existing components
-                // Regular clicks should do nothing (allow normal page interaction)
                 if (e.ctrlKey || e.metaKey) {
                     e.preventDefault();
                     e.stopPropagation();
@@ -1623,36 +2233,27 @@
                     highlightElement(clickedElement);
                     showInputBox(e.clientX, e.clientY, clickedElement, componentName, domPath);
                 }
-                // If not Ctrl+Click in Edit Mode, do nothing - allow normal page clicks
             }
         }, true);
 
-        // Keyboard shortcuts
         document.addEventListener("keydown", (e) => {
-            // Escape to close active input box
             if (e.key === "Escape" && activeInputBox) {
-                // Clean up event listeners
-                if (activeInputBox) {
-                    // Attempt to remove drag listeners if they exist (safe-guard - functions in outer scope)
-                    try { activeInputBox.removeEventListener("mousedown", dragStart); } catch(_) {}
-                }
+                try { activeInputBox.removeEventListener("mousedown", dragStart); } catch(_) {}
                 activeInputBox.remove();
                 activeInputBox = null;
             }
 
-            // Ctrl+R to show review modal
             if (e.key === "r" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 showReviewModal();
             }
 
-            // Ctrl+N to toggle new component mode
             if (e.key === "n" && (e.ctrlKey || e.metaKey)) {
                 e.preventDefault();
                 isNewComponentMode = !isNewComponentMode;
                 buildToolbar();
                 showNotification(
-                    isNewComponentMode ? "🆕 New Component Mode: Click anywhere to add new component" : "✏️ Edit Mode: Ctrl+Click to modify existing components",
+                    isNewComponentMode ? "🆕 New Component Mode: Click anywhere to add new component with context detection" : "✏️ Edit Mode: Ctrl+Click to modify existing components",
                     "info"
                 );
             }
@@ -1665,28 +2266,22 @@
     function initialize() {
         console.log("🚀 Initializing Dev Assistant...");
 
-        // Load saved globals if exist
         globalFeatureRequest = localStorage.getItem("dev_global_feature_request") || globalFeatureRequest;
         globalFeatureDetails = localStorage.getItem("dev_global_feature_details") || globalFeatureDetails;
 
-        // Clean up any existing instances
         const existingToolbar = document.querySelector(".dev-toolbar");
         if (existingToolbar) existingToolbar.remove();
 
         const existingInput = document.querySelector(".dev-input-box");
         if (existingInput) existingInput.remove();
 
-        // ALWAYS create default App component on initialization
         console.log("🔄 Always adding App component on initialization...");
         createDefaultAppComponent();
 
-        // Build toolbar
         buildToolbar();
 
-        // Setup event listeners
         setupEventListeners();
 
-        // Show welcome message
         setTimeout(() => {
             showNotification("🧠 Dev Assistant Ready - Use Ctrl+Click (Edit Mode) or click anywhere (New Component Mode)", "success");
         }, 500);
@@ -1696,11 +2291,9 @@
         console.log(`🎯 Current mode: ${isNewComponentMode ? 'New Component' : 'Edit Existing'}`);
     }
 
-    // Start initialization when DOM is ready
     if (document.readyState === "loading") {
         document.addEventListener("DOMContentLoaded", initialize);
     } else {
-        // DOM already ready, initialize immediately
         setTimeout(initialize, 100);
     }
 

@@ -464,8 +464,12 @@ class OllamaQueryHandler:
         try:
             print(f"🤖 Generating modification for existing component: {file_path} using {provider}...")
 
+
             # Use common provider method
-            response = self._call_api_provider(prompt, provider, model_name, api_key)
+            print(prompt)
+
+            response=""
+            #response = self._call_api_provider(prompt, provider, model_name, api_key)
 
             # Clean up the response to remove any explanatory text
             cleaned_content = self.clean_ai_response(response)
@@ -518,7 +522,10 @@ class OllamaQueryHandler:
 
 
             # Use common provider method
-            response = self._call_api_provider(prompt, provider, model_name, api_key)
+            print(prompt)
+
+            response=""
+            #response = self._call_api_provider(prompt, provider, model_name, api_key)
 
             print("=====rerererererrerererererererererrerererere=======")
             print(response)

@@ -123,10 +123,12 @@ class UploadManager:
             # Only sync specific files for React projects
             if project_type == 'react':
                 # Define source files and their specific destination paths
+                print(555555555555555555555555555555)
+                print(project_dir)
                 react_files_mapping = {
-                    "{Config.BASE_PROJECT_DIR}/dev-click-assistant.js":
+                    os.path.join(Config.BASE_PROJECT_DIR, "dev-click-assistant.js"):
                         os.path.join(project_dir, "public", "dev-click-assistant.js"),
-                    "{Config.BASE_PROJECT_DIR}/index.html":
+                    os.path.join(Config.BASE_PROJECT_DIR, "index.html"):
                         os.path.join(project_dir, "public", "index.html")
                 }
 
