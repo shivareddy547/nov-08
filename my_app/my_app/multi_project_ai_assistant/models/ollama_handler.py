@@ -4,7 +4,7 @@ import json
 import re
 import requests
 import os
-from typing import List, Dict, Optional
+from typing import List, Dict, Optional, Any
 import tiktoken
 from config import Config
 class OllamaQueryHandler:
@@ -96,143 +96,28 @@ class OllamaQueryHandler:
             raise ValueError(f"❌ Unknown provider: {provider}")
 
 
-    def is_new_feature_request(requirement: dict) -> bool:
-        """
-        Check if any component in the requirements has isNewComponent=True.
-        """
-        requirements = requirement.get("requirements", [])
-        for req in requirements:
-            if req.get("isNewComponent", False):
-                return True
-        return False
-    def modify_component_based_on_requirement(self, requirement_data: dict, redis_manager, user_id: int = None,
-                                            project_id: str = "default", provider: str = "ollama",
-                                            model_name: str = None, api_key: str = None) -> str:
-        """Modify components based on the requirement JSON format and return YAML output with multi-provider support"""
-        try:
-            print(f"🎯 Processing requirement data with provider: {provider}, model: {model_name}")
+    def is_new_feature_request(self, requirement: dict) -> bool:
+            """
+            Check if any component in the requirements has isNewComponent=True.
+            Updated for new requirement structure.
+            """
+            try:
+                # Handle both old and new structures
+                if isinstance(requirement, dict):
+                    # NEW STRUCTURE: requirements array
+                    if 'requirements' in requirement:
+                        requirements_list = requirement.get('requirements', [])
+                        for req in requirements_list:
+                            if isinstance(req, dict) and req.get('isNewComponent', False):
+                                return True
+                    # Check direct flag
+                    elif requirement.get('isNewComponent', False):
+                        return True
+                return False
+            except Exception as e:
+                print(f"❌ Error in OllamaQueryHandler.is_new_feature_request: {e}")
+                return False
 
-            # Extract the actual requirement data from the nested structure
-            actual_requirement_data = self._extract_actual_requirements(requirement_data)
-            if not actual_requirement_data:
-                return "❌ Error: Could not extract valid requirement data"
-
-            feature_request = actual_requirement_data.get('feature_request', '')
-            requirements = actual_requirement_data.get('requirements', [])
-            reference_components = actual_requirement_data.get('referenceComponents', {})
-            reference_paths = actual_requirement_data.get('referencePaths', [])
-            feature_details = actual_requirement_data.get('feature_details', {})
-            is_new_component = self.is_new_feature_request(requirements)
-
-            print(f"🎯 Actual feature request: {feature_request}")
-            print(f"📋 Actual requirements to process: {len(requirements)}")
-
-            # Debug: print all actual requirements
-            for i, req in enumerate(requirements):
-                print(f"  {i+1}. Component: '{req.get('component')}', New: {req.get('isNewComponent', False)}, Requirement: '{req.get('requirement', '')[:50]}...'")
-
-            # Get the project structure
-            project_structure = redis_manager.get_project_structure(project_id, user_id)
-            project_roots = []
-
-            if project_structure and 'projects' in project_structure:
-                for project_key, project_data in project_structure['projects'].items():
-                    project_root = project_data.get('project_root')
-                    if project_root:
-                        project_roots.append(project_root)
-                        print(f"📁 Found project root: {project_root}")
-
-            if not project_roots:
-                print("⚠️  No project roots found, will use default in YAML output")
-
-            print("====reference_pathsreference_pathsreference_paths")
-            print(reference_paths)
-            # Get reference components
-            all_reference_components = redis_manager.get_reference_components(reference_paths, user_id, project_id)
-
-            # Also include manually provided reference components
-            for comp_name, comp_data in reference_components.items():
-                if 'appCode' in comp_data:
-                    all_reference_components[comp_name] = comp_data['appCode']
-
-            modified_files = []
-            packages_to_install = set()
-
-            # Process each requirement using the appropriate provider
-            for req in requirements:
-                component_name = req.get('component')
-                requirement_text = req.get('requirement', '')
-                is_new_component = is_new_component
-                component_type = req.get('componentType', 'component')
-                file_path = req.get('filePath')
-
-                print(f"🔧 Processing component '{component_name}': '{requirement_text}' (New: {is_new_component})")
-
-                # Find ALL component files using the IMPROVED logic
-                component_files = self._find_component_files_improved(
-                    component_name, redis_manager, user_id, project_id
-                )
-
-                if component_files and not is_new_component:
-                    print(f"✅ Found {len(component_files)} existing component files for: {component_name}")
-
-                    # Debug: print found files
-                    for comp_file in component_files:
-                        print(f"   - {comp_file.get('file_path')}")
-
-                    # Use the first file as the main file to modify, but include all in prompt
-                    main_component_file = component_files[0]
-
-                    # Modify existing component with ALL component files in prompt
-                    result = self.modify_existing_component_with_provider(
-                        main_component_file,
-                        feature_details.get('description', requirement_text),
-                        all_reference_components,
-                        redis_manager,
-                        user_id,
-                        project_id,
-                        provider,
-                        model_name,
-                        api_key,
-                        component_files  # Pass all found files
-                    )
-                    if result:
-                        modified_files.append(result)
-                        print(f"✅ Modified existing component: {result['path']}")
-                else:
-                    # Create new component
-                    if not file_path:
-                        if component_type == 'page':
-                            file_path = f"src/pages/{component_name}.jsx"
-                        elif component_type == 'layout':
-                            file_path = f"src/layouts/{component_name}.jsx"
-                        else:
-                            file_path = f"src/components/{component_name}.jsx"
-
-                    result = self.create_new_component_with_provider(
-                        component_name,
-                        feature_details.get('description', requirement_text),
-                        all_reference_components,
-                        file_path,
-                        provider,
-                        model_name,
-                        api_key,
-                        redis_manager,
-                        user_id,
-                        project_id
-                    )
-                    if result:
-                        modified_files.append(result)
-                        print(f"✅ Created new component: {result['path']}")
-
-            # Generate YAML output - pass redis_manager and user_id for database access
-            return self.generate_yaml_output(modified_files, packages_to_install, project_roots, redis_manager, user_id)
-
-        except Exception as e:
-            print(f"❌ Error processing requirement: {str(e)}")
-            import traceback
-            traceback.print_exc()
-            return f"❌ Error processing requirement: {str(e)}"
 
     def _find_component_files_improved(self, component_name: str, redis_manager, user_id: int, project_id: str) -> List[Dict]:
         """Improved component file search that filters out non-component files"""
@@ -338,21 +223,20 @@ class OllamaQueryHandler:
             file_path: str,
             requirement: str,
             current_content: str,
-            reference_components: Dict[str, str],
+            reference_components: Dict[str, Any],
             is_new_component: bool,
             component_name: str = None,
             component_files: List[Dict] = None,
             redis_manager=None,
-            user_id: int = None,        # Already accepts user_id
-            project_id: str = None      # Already accepts project_id
+            user_id: int = None,
+            project_id: str = None
         ) -> str:
-        # Method implementation can now use user_id and project_id if needed
-        # For example, you could add context about the specific user/project:
+
         prompt_parts = []
         if user_id and project_id:
             prompt_parts.append(f"Working on project: {project_id} for user: {user_id}\n")
 
-        # --- Header / Role Instruction ---
+        # Header based on component type
         if is_new_component:
             prompt_parts.append(
                 "You are a senior React + TypeScript expert. "
@@ -364,43 +248,62 @@ class OllamaQueryHandler:
                 "Please modify the existing feature in my React typescript stack application according to the requirements below.\n"
             )
 
-
-        # --- Requirements Section ---
+        # Requirements Section - Show clean requirement text
         prompt_parts.append("### Requirements:\n")
         prompt_parts.append(requirement.strip() + "\n")
 
-        # --- Existing Code Section ---
-        prompt_parts.append("### Existing Project Files:\n")
-
-        if component_files:
-            for i, comp_file in enumerate(component_files, 1):
-                comp_file_path = comp_file.get("file_path", "unknown")
-                comp_content = comp_file.get("content", "")
-
-                # Skip binary/unreadable files
-                if not comp_content or comp_content in ["[Binary file - content not readable]", "[Error reading file:]"]:
-                    continue
-
-                prompt_parts.append(f"--- File {i}: {comp_file_path} ---")
-                prompt_parts.append(comp_content.strip())
-                prompt_parts.append(f"--- End of {comp_file_path} ---\n")
-
-        # --- Reference Components Section ---
+        # Reference Components Section - Show ACTUAL file content with descriptions
         if reference_components:
             prompt_parts.append("### Reference Components (Use these as patterns):\n")
-            for ref_name, ref_content in reference_components.items():
-                if not ref_content or ref_content in ["[Binary file - content not readable]", "[Error reading file:]"]:
-                    continue
-                prompt_parts.append(f"--- Reference: {ref_name} ---")
-                prompt_parts.append(ref_content.strip())
-                prompt_parts.append(f"--- End of {ref_name} ---\n")
+            for ref_name, ref_data in reference_components.items():
+                # FIX: Handle both old format (string) and new format (dict with content)
+                if isinstance(ref_data, dict) and 'content' in ref_data:
+                    # NEW FORMAT: ref_data is a dict with 'content', 'description', etc.
+                    content = ref_data['content']
+                    description = ref_data.get('description', f'Reference component: {ref_name}')
+                    file_path_info = ref_data.get('file_path', 'unknown')
 
-        # --- Output Rules ---
+                    if content and isinstance(content, str) and content not in ["[Binary file - content not readable]", "[Error reading file:]"]:
+                        prompt_parts.append(f"--- Reference: {ref_name} ---")
+                        prompt_parts.append(f"Description: {description}")
+                        prompt_parts.append(f"Source: {file_path_info}")
+                        prompt_parts.append("Content:")
+                        prompt_parts.append(content.strip())
+                        prompt_parts.append(f"--- End of {ref_name} ---\n")
+                elif isinstance(ref_data, str):
+                    # OLD FORMAT: ref_data is directly the content string
+                    content = ref_data
+                    if content and content not in ["[Binary file - content not readable]", "[Error reading file:]"]:
+                        prompt_parts.append(f"--- Reference: {ref_name} ---")
+                        prompt_parts.append(content.strip())
+                        prompt_parts.append(f"--- End of {ref_name} ---\n")
+                else:
+                    # FALLBACK: Handle any other format by converting to string
+                    content_str = str(ref_data)
+                    if content_str and content_str not in ["[Binary file - content not readable]", "[Error reading file:]"]:
+                        prompt_parts.append(f"--- Reference: {ref_name} ---")
+                        prompt_parts.append(content_str.strip())
+                        prompt_parts.append(f"--- End of {ref_name} ---\n")
+
+        # Output Instructions
         prompt_parts.append("### Output Instructions:\n")
-        user_id = 1
-        project_id = "new-my-blue-app"
+        project_id_parts = project_id.split("_")
 
-        project_base_path = f"{Config.BASE_PROJECT_DIR}/{user_id}/{project_id}"
+        if len(project_id_parts) >= 4:
+            # Format: user_1_new-my-blue-app_1763566687
+            clean_project_name = "_".join(project_id_parts[2:-1])
+        else:
+            # Already clean name
+            clean_project_name = project_id
+
+
+        #project_base_path = f"./{project_id}" if project_id else "./project"
+        project_base_path = os.path.join(
+            Config.BASE_PROJECT_DIR,           # => /Users/.../user_projects
+            str(user_id),                      # => 1
+            clean_project_name                         # => new-my-blue-app
+        )
+
 
         prompt_parts.append(
             "Return ONLY the complete feature implementation in **valid YAML** format.\n"
@@ -421,8 +324,6 @@ class OllamaQueryHandler:
             "Do not output markdown fences (```) or extra text.\n"
         )
 
-
-        # --- Final Notes ---
         prompt_parts.append(
             "\nFocus on producing clean, production-quality React + TypeScript code that follows the reference patterns provided above."
         )
@@ -461,6 +362,8 @@ class OllamaQueryHandler:
         print(prompt[:1000] + "..." if len(prompt) > 1000 else prompt)  # Print first 1000 chars for debugging
         print("========================================================")
 
+
+
         try:
             print(f"🤖 Generating modification for existing component: {file_path} using {provider}...")
 
@@ -468,8 +371,8 @@ class OllamaQueryHandler:
             # Use common provider method
             print(prompt)
 
-            response=""
-            #response = self._call_api_provider(prompt, provider, model_name, api_key)
+            #response=""
+            response = self._call_api_provider(prompt, provider, model_name, api_key)
 
             # Clean up the response to remove any explanatory text
             cleaned_content = self.clean_ai_response(response)
@@ -524,8 +427,8 @@ class OllamaQueryHandler:
             # Use common provider method
             print(prompt)
 
-            response=""
-            #response = self._call_api_provider(prompt, provider, model_name, api_key)
+            #response=""
+            response = self._call_api_provider(prompt, provider, model_name, api_key)
 
             print("=====rerererererrerererererererererrerererere=======")
             print(response)

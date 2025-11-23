@@ -28,7 +28,7 @@ class Config:
     MAX_CONTEXT_SIZE = 100000  # ~100KB total context
 
     # User Projects Configuration
-    BASE_PROJECT_DIR = os.getenv('BASE_PROJECT_DIR', '/media/shivareddy/E/oct-2025/nov-5/my_app/my_app/user_projects')
+    BASE_PROJECT_DIR = os.getenv('BASE_PROJECT_DIR', '/Users/sadudodla/shiva/nov-08/my_app/my_app/user_projects')
 
     # JWT Configuration
     JWT_SECRET_KEY = os.getenv('JWT_SECRET_KEY', 'your-jwt-secret-key-change-in-production')

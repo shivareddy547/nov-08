@@ -1,0 +1,13 @@
+flask
+flask-socketio
+flask-jwt-extended
+redis
+psycopg2-binary
+requests
+watchdog
+PyYAML
+openai>=1.0.0
+psutil
+pyjwt
+tiktoken
+ollama
